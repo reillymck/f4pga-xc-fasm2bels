@@ -717,8 +717,8 @@ def process_differential_iob(top, iob, in_diff, out_diff):
                 bel_pin='OUT')
             bel_s.physical_net_names['OUTBUF', 'OUT'] = 'OBUFTDS/OB'
 
-            top.add_active_pip(
-                '{}.IOB_DIFFI_IN0.IOB_PADOUT1'.format(s_tile_name))
+            top.add_active_pip(f'{s_tile_name}.IOB_DIFFI_IN0.IOB_PADOUT1',
+                               [s_tile_name, 'IOB_DIFFI_IN0', 'IOB_PADOUT1'])
 
             ibuf = Bel('IBUFDS', 'IBUFDS')
             ibuf.set_bel('INBUF_EN')
@@ -817,8 +817,10 @@ def process_differential_iob(top, iob, in_diff, out_diff):
         site_m.sources['T_OUT'] = None
         site_m.outputs['T_OUT'] = 'T'
 
-        top.add_active_pip('{}.IOB_O_IN1.IOB_O_OUT0'.format(m_tile_name))
-        top.add_active_pip('{}.IOB_T_IN1.IOB_T_OUT0'.format(m_tile_name))
+        top.add_active_pip(f'{m_tile_name}.IOB_O_IN1.IOB_O_OUT0',
+                           [m_tile_name, 'IOB_O_IN1', 'IOB_O_OUT0'])
+        top.add_active_pip(f'{m_tile_name}.IOB_T_IN1.IOB_T_OUT0',
+                           [m_tile_name, 'IOB_T_IN1', 'IOB_T_OUT0'])
 
         slew = "FAST" if site.has_feature_containing("SLEW.FAST") else "SLOW"
         append_obuf_iostandard_params(top, site_m, bel, iostd_out, slew,

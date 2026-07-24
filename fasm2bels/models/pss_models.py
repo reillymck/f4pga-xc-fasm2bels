@@ -17,6 +17,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import json
+import os
+
 from .verilog_modeling import Site, Bel
 
 # =============================================================================
@@ -49,10 +52,19 @@ def get_ps7_site(db):
     return None, None
 
 
-def insert_ps7(top, pss_tile, ps7_site, ps7_ports):
+def maybe_insert_ps7(top, db, db_root):
     """
-    Adds the PS7 instance to the design
+    Adds the PS7 instance to the design if it exists on the part.
+    cleanup_ps7 will remove it if it is not connected to the PL fabric.
     """
+    pss_tile, ps7_site = get_ps7_site(db)
+    if pss_tile is None or ps7_site is None:
+        return
+
+    # First load the PS7 ports
+    fname = os.path.join(db_root, "ps7_ports.json")
+    with open(fname, "r") as fp:
+        ps7_ports = json.load(fp)
 
     # Add the site+bel
     site = Site(None, ps7_site, pss_tile)

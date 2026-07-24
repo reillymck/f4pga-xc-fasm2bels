@@ -196,6 +196,9 @@ def build_tile_type_indicies(write_cur):
     write_cur.execute(
         "CREATE INDEX wire_name_index ON wire_in_tile(name, tile_type_pkey);")
     write_cur.execute(
+        'CREATE INDEX wire_name_phy_tile ON wire_in_tile(name, phy_tile_type_pkey);'
+    )
+    write_cur.execute(
         "CREATE INDEX wire_tile_site_index ON wire_in_tile(tile_type_pkey, site_pkey);"
     )
     write_cur.execute(

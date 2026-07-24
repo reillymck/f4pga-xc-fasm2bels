@@ -31,11 +31,12 @@ operations are then pefromed on this copy which yields in performance increase.
 
 
 class DatabaseCache(object):
-    def __init__(self, file_name, read_only=False):
+    def __init__(self, file_name, read_only=False, progress=True):
 
         self.file_name = file_name
         self.read_only = read_only
         self.bar = None
+        self.progress = progress
 
     def __enter__(self):
         """
@@ -44,21 +45,24 @@ class DatabaseCache(object):
 
         # File URI
         if self.read_only:
-            uri = "file:%s?mode=ro" % self.file_name
+            uri = f"file:{self.file_name}?mode=ro"
         else:
-            uri = "file:%s?mode=rwc" % self.file_name
+            uri = f"file:{self.file_name}?mode=rwc"
 
         # Open connections
         self.memory_connection = sqlite3.connect(":memory:")
         self.file_connection = sqlite3.connect(uri, uri=True)
 
         # Load the database
-        print("Loading database from '{}'".format(self.file_name))
-        self.file_connection.backup(
-            self.memory_connection, pages=100, progress=self._progress)
+        if self.progress:
+            print(f"Loading database from '{self.file_name}'")
+            self.file_connection.backup(
+                self.memory_connection, pages=100, progress=self._progress)
 
-        self.bar.finish()
-        self.bar = None
+            self.bar.finish()
+            self.bar = None
+        else:
+            self.file_connection.backup(self.memory_connection, pages=100)
 
         # Return the connection
         return self.memory_connection
@@ -74,12 +78,15 @@ class DatabaseCache(object):
                 assert exc_type is not None, "Outstanding transaction, but no exception?"
                 self.memory_connection.rollback()
 
-            print("Dumping database to '{}'".format(self.file_name))
-            self.memory_connection.backup(
-                self.file_connection, pages=100, progress=self._progress)
+            if self.progress:
+                print("Dumping database to '{}'".format(self.file_name))
+                self.memory_connection.backup(
+                    self.file_connection, pages=100, progress=self._progress)
 
-            self.bar.finish()
-            self.bar = None
+                self.bar.finish()
+                self.bar = None
+            else:
+                self.memory_connection.backup(self.file_connection, pages=100)
 
         # Close connections
         self.memory_connection.close()

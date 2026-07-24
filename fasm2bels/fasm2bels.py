@@ -19,12 +19,14 @@
 
 import argparse
 import csv
+from collections import defaultdict
 import os.path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import json
+import os
 
 import fasm
 import fasm.output
@@ -39,19 +41,21 @@ from .net_map import create_net_list
 from .models.verilog_modeling import Module
 from .models.cmt_models import process_cmt_upper_t, process_cmt_lower_b
 from .models.bram_models import process_bram
+from .models.cfg_models import insert_usr_access
 from .models.clb_models import process_clb
 from .models.clk_models import process_hrow, process_bufg
 from .models.iob_models import process_iobs, ibufs_append_iostandard_params
 from .models.ioi_models import process_ioi
 from .models.hclk_ioi3_models import process_hclk_ioi3
-from .models.pss_models import get_ps7_site, insert_ps7
+from .models.pss_models import maybe_insert_ps7
 from .models.gtp_common_models import process_gtp_common
 from .models.gtp_channel_models import process_gtp_channel
 from .models.pcie_models import process_pcie
 from .models.dsp_models import process_dsp
 
 from .database.create_channels import create_channels
-from .database.connection_db_utils import get_tile_type
+from .database.connection_database_cache import DatabaseCache
+from .database.connection_db_utils import get_tile_type, init_utils
 
 from .lib.parse_pcf import parse_simple_pcf
 from .lib.parse_xdc import parse_simple_xdc
@@ -148,9 +152,44 @@ PROCESS_TILE = {
 }
 
 
+def interpreter(local=None):
+    """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
+    import atexit
+    import code
+    import readline
+    import rlcompleter
+    if local is None:
+        local = globals().copy()
+    else:
+        local.update(globals())
+
+    completer = rlcompleter.Completer(local)
+
+    # Enable tab completion
+    # Define the history file path
+    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
+
+    # Read existing history if available
+    try:
+        readline.read_history_file(history_file)
+    except FileNotFoundError:
+        pass
+
+    # Set the maximum number of lines in the history file
+    readline.set_history_length(50)
+
+    # Register a function to write the history on exit
+    atexit.register(readline.write_history_file, history_file)
+
+    # Enable tab completion
+    readline.set_completer(completer.complete)
+    readline.parse_and_bind("tab: complete")
+    code.interact(local=local)
+
+
 def process_tile(top, tile, tile_features):
     """ Process a tile emits BELs to module top. """
-    tile_type = get_tile_type(top.conn, tile)
+    tile_type = get_tile_type(tile)
 
     PROCESS_TILE[tile_type](top.conn, top, tile, tile_features)
 
@@ -175,24 +214,25 @@ IOI_SING_WIRES = {
 }
 
 
-def process_set_feature(set_feature):
+def process_set_feature(top, set_feature):
     """
     Processes fasm features as they are read from the file and modifies them
     if it is required.
     """
-
     # Get tile name
     parts = set_feature.feature.split(".")
     tile = parts[0]
 
     # Some wires in [LR]IOI3_SING tiles have different names than in regular
     # IOI3 tiles. Rename them in PIP features.
-    if "IOI3_SING" in tile and len(parts) == 3:
+    if len(parts) != 3:
+        # Return unchanged feature
+        return tile, set_feature
 
+    if "IOI3_SING" in tile:
         # Rename wires
-        wires = [parts[1], parts[2]]
-        for i, wire in enumerate(wires):
-
+        wires = []
+        for wire in (parts[1], parts[2]):
             # The connection database contains only wires with suffix "0" for
             # SING tiles. Change the wire name accordingly.
             wire = wire.replace("_1", "_0")
@@ -204,20 +244,22 @@ def process_set_feature(set_feature):
             if wire in IOI_SING_WIRES:
                 wire = IOI_SING_WIRES[wire]
 
-            wires[i] = wire
+            wires.append(wire)
 
         # Return the modified PIP feature
-        feature = "{}.{}.{}".format(tile, wires[0], wires[1])
-
-        return SetFasmFeature(
+        feature = f"{tile}.{wires[0]}.{wires[1]}"
+        parts = [tile, wires[0], wires[1]]
+        set_feature = SetFasmFeature(
             feature=feature,
             start=set_feature.start,
             end=set_feature.end,
             value=set_feature.value,
             value_format=set_feature.value_format)
 
-    # Return unchanged feature
-    return set_feature
+    if set_feature.value == 1:
+        top.maybe_add_pip(set_feature.feature, parts)
+
+    return tile, set_feature
 
 
 def find_io_standards(feature):
@@ -412,8 +454,17 @@ def main():
                          args.connection_database)):
         create_channels(args.db_root, args.part, args.connection_database)
 
-    conn = sqlite3.connect(
-        'file:{}?mode=ro'.format(args.connection_database), uri=True)
+    # Use this instead of DatabaseCache if you're low on RAM
+    # conn = sqlite3.connect(f'file:{args.connection_database}?mode=ro', uri=True)
+    # conn.execute("PRAGMA cache_size = -65536")
+
+    # DB Cached in RAM. 1.7G+ for xc7a200t, 3.3G+ for xc7k410t
+    db_cache = DatabaseCache(
+        args.connection_database, read_only=True, progress=False)
+    conn = db_cache.__enter__()
+    db_cache.file_connection.close()
+
+    init_utils(conn)
 
     db = prjxray.db.Database(args.db_root, args.part)
     grid = db.grid()
@@ -422,7 +473,7 @@ def main():
         bit2fasm(args.db_root, db, grid, args.bit_file, args.fasm_file,
                  args.bitread, args.part)
 
-    tiles = {}
+    tiles = defaultdict(list)
 
     top = Module(db, grid, conn, name=args.top)
     if args.eblif:
@@ -470,37 +521,24 @@ def main():
 
     top.set_default_iostandard(args.iostandard, args.drive)
 
-    for fasm_line in fasm.parse_fasm_filename(args.fasm_file):
-        if not fasm_line.set_feature:
-            continue
-
-        set_feature = process_set_feature(fasm_line.set_feature)
-
-        parts = set_feature.feature.split('.')
-        tile = parts[0]
-
-        if tile not in tiles:
-            tiles[tile] = []
-
+    ln_gen = (process_set_feature(top, ln.set_feature)
+              for ln in fasm.parse_fasm_filename(args.fasm_file)
+              if ln.set_feature)
+    for tile, set_feature in ln_gen:
         tiles[tile].append(set_feature)
-
-        if len(parts) == 3 and set_feature.value == 1:
-            top.maybe_add_pip(set_feature.feature)
 
     for tile, tile_features in tiles.items():
         process_tile(top, tile, tile_features)
 
+    # Some sites are only detected from active connections. Preemptively add now,
+    # and let the site cleanup function remove it if it is not used.
     # Check if the PS7 is present in the tilegrid. If so then insert it.
-    pss_tile, ps7_site = get_ps7_site(db)
-    if pss_tile is not None and ps7_site is not None:
+    maybe_insert_ps7(top, db, args.db_root)
 
-        # First load the PS7 ports
-        fname = os.path.join(args.db_root, "ps7_ports.json")
-        with open(fname, "r") as fp:
-            ps7_ports = json.load(fp)
+    # USR_ACCESS is detectable by connections only, let the cleanup remove it
+    # insert_usr_access(top, db)
 
-        # Insert the PS7
-        insert_ps7(top, pss_tile, ps7_site, ps7_ports)
+    # interpreter(locals())
 
     top.make_routes(allow_orphan_sinks=args.allow_orphan_sinks)
 
@@ -545,7 +583,6 @@ def main():
                     args.interchange_xdc, 'w') as f_xdc:
             output_interchange(top, args.interchange_capnp_schema_dir,
                                args.part, f_log, f_phys, f_xdc)
-
 
 if __name__ == "__main__":
     main()

@@ -18,83 +18,94 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import functools
+import sqlite3
+
+_conn : sqlite3.Connection = None
+_c : sqlite3.Cursor = None
+
+def init_utils(conn: sqlite3.Connection):
+    global _conn, _c
+    _conn = conn
+    _c = conn.cursor()
+
+@functools.lru_cache(maxsize=None)
+def get_tile_type_pkey(tile):
+    _c.execute('SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?',
+                    (tile, ))
+    return _c.fetchone()
 
 
-def create_maybe_get_wire(conn):
-    c = conn.cursor()
-
-    @functools.lru_cache(maxsize=None)
-    def get_tile_type_pkey(tile):
-        c.execute('SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?',
-                  (tile, ))
-        return c.fetchone()
-
-    @functools.lru_cache(maxsize=None)
-    def maybe_get_wire(tile, wire):
-        phy_tile_pkey, tile_type_pkey = get_tile_type_pkey(tile)
-
-        c.execute(
-            'SELECT pkey FROM wire_in_tile WHERE phy_tile_type_pkey = ? and name = ?',
-            (tile_type_pkey, wire))
-
-        result = c.fetchone()
-
-        if result is None:
-            return None
-
-        wire_in_tile_pkey = result[0]
-
-        c.execute(
-            'SELECT pkey FROM wire WHERE phy_tile_pkey = ? AND wire_in_tile_pkey = ?',
-            (phy_tile_pkey, wire_in_tile_pkey))
-
-        return c.fetchone()[0]
-
-    return maybe_get_wire
+@functools.lru_cache(maxsize=None)
+def get_wire_in_tile_pkey(tile_type_pkey, wire_name):
+    _c.execute(
+        'SELECT pkey FROM wire_in_tile WHERE name = ? AND phy_tile_type_pkey = ?',
+        (wire_name, tile_type_pkey))
+    return _c.fetchone()
 
 
-def get_node_pkey(conn, wire_pkey):
-    c = conn.cursor()
-
-    c.execute("SELECT node_pkey FROM wire WHERE pkey = ?", (wire_pkey, ))
-
-    return c.fetchone()[0]
-
-
-def get_wires_in_node(conn, node_pkey):
-    c = conn.cursor()
-
-    c.execute("SELECT pkey FROM wire WHERE node_pkey = ?", (node_pkey, ))
-
-    for row in c.fetchall():
-        yield row[0]
-
-
-def get_wire(conn, phy_tile_pkey, wire_in_tile_pkey):
-    c = conn.cursor()
-    c.execute(
+@functools.lru_cache(maxsize=None)
+def get_wire(phy_tile_pkey, wire_in_tile_pkey):
+    _c.execute(
         "SELECT pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?;",
         (
             wire_in_tile_pkey,
             phy_tile_pkey,
         ))
-    return c.fetchone()[0]
+    return _c.fetchone()[0]
 
 
-def get_tile_type(conn, tile_name):
-    c = conn.cursor()
+@functools.lru_cache(maxsize=None)
+def maybe_get_wire(tile, wire):
+    phy_tile_pkey, tile_type_pkey = get_tile_type_pkey(tile)
 
-    c.execute(
+    result = get_wire_in_tile_pkey(tile_type_pkey, wire)
+    if result is None:
+        return None
+
+    wire_in_tile_pkey = result[0]
+    return get_wire(phy_tile_pkey, wire_in_tile_pkey)
+
+
+@functools.lru_cache(maxsize=None)
+def get_node_pkey(wire_pkey):
+    _c.execute("SELECT node_pkey FROM wire WHERE pkey = ?", (wire_pkey, ))
+    return _c.fetchone()[0]
+
+
+def get_wires_in_node(node_pkey):
+    _c.execute("SELECT pkey FROM wire WHERE node_pkey = ?", (node_pkey, ))
+    return (row[0] for row in _c.fetchall())
+
+
+def yield_wires_in_node(node_pkey):
+    c = _conn.cursor()
+    c.execute("SELECT pkey FROM wire WHERE node_pkey = ?", (node_pkey, ))
+    for row in c:
+        yield row[0]
+
+
+def get_wire_rows_in_node(node_pkey, fields="*"):
+    _c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ?", (node_pkey, ))
+    return _c.fetchall()
+
+def yield_wire_rows_in_node(node_pkey, fields="*"):
+    c = _conn.cursor()
+    c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ?", (node_pkey, ))
+    for row in c:
+        yield row
+
+
+def get_tile_type(tile_name):
+    _c.execute(
         """
 SELECT name FROM tile_type WHERE pkey = (
     SELECT tile_type_pkey FROM phy_tile WHERE name = ?);""", (tile_name, ))
 
-    return c.fetchone()[0]
+    return _c.fetchone()[0]
 
 
-def get_wire_pkey(conn, tile_name, wire):
-    c = conn.cursor()
-    c.execute(
+def get_wire_pkey(tile_name, wire):
+    _c.execute(
         """
 WITH selected_tile(phy_tile_pkey, tile_type_pkey) AS (
   SELECT
@@ -132,6 +143,6 @@ WHERE
   );
 """, (tile_name, wire))
 
-    results = c.fetchone()
+    results = _c.fetchone()
     assert results is not None, (tile_name, wire)
     return results[0]

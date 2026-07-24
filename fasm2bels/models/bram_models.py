@@ -454,7 +454,7 @@ def clean_brams(top, bram_sites, bram36_site, tile_features, verbose=False):
             for bram in bram_sites:
                 top.remove_site(bram)
         except AssertionError as e:
-            print("Assertion err triggered during BRAM36. Attempting BRAM18")
+            # print("Assertion err triggered during BRAM36. Attempting BRAM18")
             for bram in bram_sites:
                 clean_up_to_bram18(top, bram)
             for sink, v in bram36_site.sinks.items():
@@ -1397,7 +1397,8 @@ def process_bram(conn, top, tile, features):
         assert "RAMB36.RAM_EXTENSION_A_NONE_OR_UPPER" in tile_features
         assert "RAMB36.RAM_EXTENSION_B_NONE_OR_UPPER" in tile_features
     except AssertionError:
-        print("Wanring disregarding RAM_EXTENSTION_A/B feature check ")
+        # print(f"{tile} Warning: disregarding RAM_EXTENSION_A/B feature check")
+        pass
 
     # TODO: Add support for ECC mode.
     assert "RAMB36.EN_ECC_READ" not in tile_features

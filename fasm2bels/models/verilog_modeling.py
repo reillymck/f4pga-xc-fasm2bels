@@ -19,10 +19,13 @@
 
 import functools
 import re
+
 import fasm
+from collections import defaultdict
+
 from .utils import make_bus, flatten_wires, unescape_verilog_name, escape_verilog_name
-from fasm2bels.make_routes import make_routes, ONE_NET, ZERO_NET, prune_antennas
-from fasm2bels.database.connection_db_utils import get_wire_pkey, create_maybe_get_wire
+from fasm2bels.make_routes import init_defaults, make_routes, ONE_NET, ZERO_NET, prune_antennas
+from fasm2bels.database.connection_db_utils import get_wire_pkey, maybe_get_wire
 from ..lib.interchange import create_site_routing
 """ Core classes for modelling a bitstream back into verilog and routes.
 
@@ -1443,7 +1446,7 @@ class Site(object):
         """
         self.post_route_cleanup = func
 
-    def integrate_site(self, conn, module):
+    def integrate_site(self, module):
         """ Integrates site so that it can be used with routing formation.
 
         This method is called automatically by Module.add_site.
@@ -1451,7 +1454,7 @@ class Site(object):
         """
         self.check_site()
 
-        prefix = '{}_{}'.format(self.tile, self.site.name)
+        prefix = f'{self.tile}_{self.site.name}'
 
         site_pin_map = make_site_pin_map(frozenset(self.site.site_pins))
 
@@ -1486,7 +1489,7 @@ class Site(object):
 
             prefix_wire = prefix + '_' + wire
             wires.add(prefix_wire)
-            wire_pkey = get_wire_pkey(conn, self.tile, site_pin_map[wire])
+            wire_pkey = get_wire_pkey(self.tile, site_pin_map[wire])
             wire_pkey_to_wire[wire_pkey] = prefix_wire
             self.site_wire_to_wire_pkey[wire] = wire_pkey
             unrouted_sinks.add(wire_pkey)
@@ -1497,7 +1500,7 @@ class Site(object):
 
             prefix_wire = prefix + '_' + wire
             wires.add(prefix_wire)
-            wire_pkey = get_wire_pkey(conn, self.tile, site_pin_map[wire])
+            wire_pkey = get_wire_pkey(self.tile, site_pin_map[wire])
 
             net_name = module.check_for_net_name(wire_pkey)
             if net_name:
@@ -1530,9 +1533,8 @@ class Site(object):
             if sink_wire not in site_pin_map:
                 continue
 
-            sink_wire_pkey = get_wire_pkey(conn, self.tile,
-                                           site_pin_map[sink_wire])
-            source_wire_pkey = get_wire_pkey(conn, self.tile,
+            sink_wire_pkey = get_wire_pkey(self.tile, site_pin_map[sink_wire])
+            source_wire_pkey = get_wire_pkey(self.tile,
                                              site_pin_map[source_wire])
 
             if sink_wire_pkey in unrouted_sinks:
@@ -1718,25 +1720,18 @@ class Site(object):
 @functools.lru_cache(maxsize=None)
 def make_site_pin_map(site_pins):
     """ Create map of site pin names to tile wire names. """
-    site_pin_map = {}
-
-    for site_pin in site_pins:
-        site_pin_map[site_pin.name] = site_pin.wire
-
-    return site_pin_map
+    return {site_pin.name: site_pin.wire for site_pin in site_pins}
 
 
 def merge_exclusive_sets(set_a, set_b):
     """ set_b into set_a after verifying that set_a and set_b are disjoint. """
-    assert len(set_a & set_b) == 0, (set_a & set_b)
-
+    assert set_a.isdisjoint(set_b), (set_a & set_b)
     set_a |= set_b
 
 
 def merge_exclusive_dicts(dict_a, dict_b):
     """ dict_b into dict_a after verifying that dict_a and dict_b have disjoint keys. """
-    assert len(set(dict_a.keys()) & set(dict_b.keys())) == 0
-
+    assert dict_a.keys().isdisjoint(dict_b.keys())
     dict_a.update(dict_b)
 
 
@@ -1752,8 +1747,8 @@ class WireAssignsBimap():
     """
 
     def __init__(self):
-        self.sink_to_source_wires = {}
-        self.source_to_sink_wires = {}
+        self.sink_to_source_wires = defaultdict(set)
+        self.source_to_sink_wires = defaultdict(set)
 
     def add_wire(self, sink_wire, src_wire):
         """ Add a wire assignment to the bimap.
@@ -1761,16 +1756,8 @@ class WireAssignsBimap():
         Models the verilog:
 
         assign <sink_wire> = <source_wire>;
-
         """
-        if sink_wire not in self.sink_to_source_wires:
-            self.sink_to_source_wires[sink_wire] = set()
-
         self.sink_to_source_wires[sink_wire].add(src_wire)
-
-        if src_wire not in self.source_to_sink_wires:
-            self.source_to_sink_wires[src_wire] = set()
-
         self.source_to_sink_wires[src_wire].add(sink_wire)
 
     def yield_wires(self):
@@ -1796,12 +1783,9 @@ class WireAssignsBimap():
         """ Get the root source for a specified sink.
 
         In the event that the source is also a sink, returns the source of
-        that wire, repeated tile the root is found.
+        that wire, repeated until the root is found.
         """
-        while True:
-            if not self.is_sink(wire):
-                break
-
+        while self.is_sink(wire):
             wires = self.sink_to_source_wires[wire]
             assert len(wires) == 1, wires
             wire = list(wires)[0]
@@ -1810,16 +1794,10 @@ class WireAssignsBimap():
 
     def find_sources_from_sink(self, sink_wire):
         """ Return a set of sources from the sink, empty if there are no sources. """
-        if sink_wire not in self.sink_to_source_wires:
-            return set()
-
         return self.sink_to_source_wires[sink_wire]
 
     def find_sinks_from_source(self, source_wire):
         """ Return a set of sinks from the source, empty if there are no sink. """
-        if source_wire not in self.source_to_sink_wires:
-            return set()
-
         return self.source_to_sink_wires[source_wire]
 
     def remove_source(self, source_wire):
@@ -1842,20 +1820,19 @@ class WireAssignsBimap():
 
     def remove_sink(self, sink_wire):
         """ Remove a sink from the map. """
-        if sink_wire in self.sink_to_source_wires:
-            for source_wire in self.sink_to_source_wires[sink_wire]:
-                self.source_to_sink_wires[source_wire].remove(sink_wire)
-
-            del self.sink_to_source_wires[sink_wire]
+        if sink_wire not in self.sink_to_source_wires:
+            return
+        
+        for source_wire in self.sink_to_source_wires[sink_wire]:
+            self.source_to_sink_wires[source_wire].remove(sink_wire)
+        del self.sink_to_source_wires[sink_wire]
 
     def merge_wire_assigns_dict(self, wire_assigns_dict):
         """ Add additional wire assigns in the form of a sink to source list map. """
-        assert len(
-            set(self.sink_to_source_wires.keys())
-            & set(wire_assigns_dict.keys())) == 0
+        merge_exclusive_dicts(self.sink_to_source_wires, wire_assigns_dict)
         for sink_wire, source_wires in wire_assigns_dict.items():
             for source_wire in source_wires:
-                self.add_wire(sink_wire, source_wire)
+                self.source_to_sink_wires[source_wire].add(sink_wire)
 
 
 class Module(object):
@@ -1866,7 +1843,8 @@ class Module(object):
         self.db = db
         self.grid = grid
         self.conn = conn
-        self.maybe_get_wire = create_maybe_get_wire(conn)
+        self.cursor = conn.cursor()
+        init_defaults(self.cursor, self.db)
         self.sites = []
         self.source_bels = {}
         self.disabled_drcs = set()
@@ -1889,6 +1867,7 @@ class Module(object):
         # Known active pips, tuples of sink and source wire_pkey's.
         # The sink wire_pkey is a net with the source wire_pkey.
         self.active_pips = set()
+        self.source_to_sink_pip_map = {}
 
         self.root_in = set()
         self.root_out = set()
@@ -1919,22 +1898,23 @@ class Module(object):
         # Map of port -> (map of prop -> value).
         self.port_property = {}
 
-    def maybe_add_pip(self, feature):
-        parts = feature.split('.')
-        assert len(parts) == 3
+    def maybe_add_pip(self, feature, parts=None):
+        if parts is None:
+            parts = feature.split('.')
+            assert len(parts) == 3
 
-        sink_wire = self.maybe_get_wire(parts[0], parts[2])
+        sink_wire = maybe_get_wire(parts[0], parts[2])
         if sink_wire is None:
             return False
 
-        src_wire = self.maybe_get_wire(parts[0], parts[1])
+        src_wire = maybe_get_wire(parts[0], parts[1])
         if src_wire is None:
             return False
 
         self.active_pips.add((sink_wire, src_wire, feature))
         return True
 
-    def add_active_pip(self, feature):
+    def add_active_pip(self, feature, parts=None):
         assert self.maybe_add_pip(feature)
 
     def set_default_iostandard(self, iostandard, drive):
@@ -2152,7 +2132,7 @@ class Module(object):
 
     def add_site(self, site):
         """ Adds a site to the module. """
-        integrated_site = site.integrate_site(self.conn, self)
+        integrated_site = site.integrate_site(self)
 
         merge_exclusive_sets(self.wires, integrated_site['wires'])
         merge_exclusive_sets(self.unrouted_sinks,
@@ -2167,6 +2147,7 @@ class Module(object):
             integrated_site['wire_assigns'])
         merge_exclusive_dicts(self.shorted_nets,
                               integrated_site['shorted_nets'])
+
         merge_exclusive_dicts(self.wire_name_net_map,
                               integrated_site['net_map'])
 
@@ -2182,18 +2163,24 @@ class Module(object):
 
         """
         self.nets = {}
-        self.net_map = {}
+        self.net_map = defaultdict(set)
+
+        for sink_wire_pkey, source_wire_pkey, pip in self.active_pips:
+            assert source_wire_pkey not in self.source_to_sink_pip_map
+            self.source_to_sink_pip_map[source_wire_pkey] = sink_wire_pkey, pip
+
+        # Shorted nets can be treated like an active pip.
+        merge_exclusive_dicts(self.source_to_sink_pip_map, self.shorted_nets)
+
         for sink_wire, src_wire in make_routes(
-                db=self.db,
-                conn=self.conn,
+                c=self.cursor,
                 wire_pkey_to_wire=self.wire_pkey_to_wire,
                 unrouted_sinks=self.unrouted_sinks,
                 unrouted_sources=self.unrouted_sources,
-                active_pips=self.active_pips,
                 allow_orphan_sinks=allow_orphan_sinks,
-                shorted_nets=self.shorted_nets,
                 nets=self.nets,
                 net_map=self.net_map,
+                source_to_sink_pip_map=self.source_to_sink_pip_map,
         ):
             self.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 
@@ -2308,10 +2295,9 @@ set net [get_nets -of_object $pin]""".format(
                 )
 
             # If the ZERO_NET or ONE_NET is not used, do not emit it.
-            fixed_route = list(
-                net.make_fixed_route(self.conn, self.wire_pkey_to_wire))
-            if ' '.join(fixed_route).replace(' ', '').replace('{}',
-                                                              '') == '[list]':
+            fixed_route = list(net.make_fixed_route(self.conn))
+            maybe_const_route = ' '.join(fixed_route).replace(' ', '')
+            if maybe_const_route.replace('{}','') == '[list]':
                 assert net_wire_pkey in [ZERO_NET, ONE_NET]
                 continue
 
@@ -2372,7 +2358,7 @@ set net [get_nets -of_object $pin]""".format(
             if site.post_route_cleanup is not None:
                 site.post_route_cleanup(self, site)
 
-        prune_antennas(self.conn, self.nets, self.unrouted_sinks)
+        prune_antennas(self.nets, self.unrouted_sinks)
 
     def find_sinks_from_source(self, site, site_wire):
         """ Yields sink wire names from a site wire source. """
