@@ -27,6 +27,7 @@ import sys
 import tempfile
 import json
 import os
+import tracemalloc
 
 import fasm
 import fasm.output
@@ -35,6 +36,10 @@ from prjxray import fasm_disassembler
 from prjxray import bitstream
 from rr_graph.capnp import graph2 as capnp_graph2
 import prjxray.db
+
+TRACEMEM = os.environ.get('FASM2BELS_TRACEMEM', '0') == '1'
+if TRACEMEM:
+    tracemalloc.start()  # Start tracing memory allocations
 
 from .net_map import create_net_list
 
@@ -583,6 +588,26 @@ def main():
                     args.interchange_xdc, 'w') as f_xdc:
             output_interchange(top, args.interchange_capnp_schema_dir,
                                args.part, f_log, f_phys, f_xdc)
+
+    if TRACEMEM:
+        current, peak = tracemalloc.get_traced_memory()
+        # Take a snapshot of all memory allocations
+        snapshot = tracemalloc.take_snapshot()
+        # Optional: stop tracing
+        tracemalloc.stop()
+        
+        # Group the results by the line of code that allocated them
+        top_stats = snapshot.statistics('lineno')
+        
+        # 3. Print the peak usage (converted to Megabytes for readability)
+        print(f"Peak memory usage: {peak / 10**6:.2f} MB. Current memory usage: {current / 10**6:.2f} MB.")
+        for stat in top_stats[:100]:
+            print(str(stat).replace('/home/reilly/retime/third_party/fasm2bels/', ''))
+        
+
+    # from .database.connection_db_utils import get_node_pkey
+    # print(f"node pkey cache: {get_node_pkey.cache_info()}")
+
 
 if __name__ == "__main__":
     main()

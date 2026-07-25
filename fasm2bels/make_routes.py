@@ -83,12 +83,6 @@ def check_for_default(wire_in_tile_pkey):
         (wire_in_tile_pkey, ))
     name, phy_tile_type_pkey = _c.fetchone()
 
-    _c.execute("SELECT name FROM tile_type WHERE pkey = ?",
-                (phy_tile_type_pkey, ))
-    tile_type = _c.fetchone()[0]
-
-    tile = _db.get_tile_segbits(tile_type)
-
     # The xMUX wires have multiple "hint" connections.  Deal with them
     # specially.
     if name in {
@@ -118,6 +112,12 @@ def check_for_default(wire_in_tile_pkey):
         upstream_wire_in_tile_pkey = _c.fetchone()[0]
 
         return upstream_wire_in_tile_pkey, None
+
+    _c.execute("SELECT name FROM tile_type WHERE pkey = ?",
+                    (phy_tile_type_pkey, ))
+    tile_type = _c.fetchone()[0]
+
+    tile = _db.get_tile_segbits(tile_type)
 
     for k in tile.ppips:
         if k.startswith(f"{tile_type}.{name}."):
@@ -184,35 +184,34 @@ def check_downstream_default(wire_in_tile_pkey):
     return None, None
 
 
-def find_downstream_node(source_node_pkey):
-        """Finds a downstream node starting from source_node_pkey.
+def find_downstream_node(wire_rows):
+    """Finds a downstream node starting from source_node_pkey.
 
-        This function only traverses "always" ppips downstream, not active pips.
+    This function only traverses "always" ppips downstream, not active pips.
 
-        Returns None if no nodes downstream are connected via "always" ppips.
+    Expects wire_rows to be list of tuples of (wire_pkey, phy_tile_pkey, wire_in_tile_pkey)
 
-        """
-        fields = "pkey, phy_tile_pkey, wire_in_tile_pkey"
-        wire_rows = get_wire_rows_in_node(source_node_pkey, fields=fields)
-        for row in wire_rows:
-            _ ,phy_tile_pkey, wire_in_tile_pkey = row
+    Returns None if no nodes downstream are connected via "always" ppips.
 
-            downstream_wire_in_tile_pkey, pip = check_downstream_default(
-                wire_in_tile_pkey)
-            if downstream_wire_in_tile_pkey is not None:
-                pip = replace_tile(pip, phy_tile_pkey)
+    """
+    for phy_tile_pkey, wire_in_tile_pkey in ((w[1], w[2]) for w in wire_rows):
 
-                _c.execute(
-                    "SELECT node_pkey FROM wire WHERE phy_tile_pkey = ? AND wire_in_tile_pkey = ?",
-                    (
-                        phy_tile_pkey,
-                        downstream_wire_in_tile_pkey,
-                    ),
-                )
-                downstream_node_pkey = _c.fetchone()[0]
-                return downstream_node_pkey, pip, wire_rows
+        downstream_wire_in_tile_pkey, pip = check_downstream_default(
+            wire_in_tile_pkey) 
+        if downstream_wire_in_tile_pkey is not None:
+            pip = replace_tile(pip, phy_tile_pkey)
 
-        return None, None, None
+            _c.execute(
+                "SELECT node_pkey FROM wire WHERE phy_tile_pkey = ? AND wire_in_tile_pkey = ?",
+                (
+                    phy_tile_pkey,
+                    downstream_wire_in_tile_pkey,
+                ),
+            )
+            downstream_node_pkey = _c.fetchone()[0]
+            return downstream_node_pkey, pip
+
+    return None, None
 
 
 def output_builder(fixed_route, first_run=False):
@@ -249,6 +248,7 @@ class Net(object):
                     net_map,
                     node_pkey,
                     parent_node_pkey,
+                    wire_rows,
                     incoming_wire_pkey=None,
                     pip=None):
         """Add a node to a net.
@@ -256,6 +256,8 @@ class Net(object):
         node_pkey (int): A pkey from the node table that is part of this net.
         parent_node_pkey (int): A pkey from the node table that is the source
             for node_pkey.
+        wire_rows (iterable of tuples): Precached sql query for wires in node.
+            The first element of each tuple must be the wire_pkey.
         incoming_wire_pkey (int): incoming_wire_pkey is the wire_pkey that is
             the connecting wire in this node.  For example, if this node is
             connected to the net via a pip, then incoming_wire_pkey should be
@@ -263,46 +265,25 @@ class Net(object):
             with bidirection pips.
         pip (str): Name of pip that connects this node to it's parent node.
             Pip format is "{tile_name}.{wire1}.{wire0}".
-        wire_rows (iterable of tuples): Precached sql query for wires in node.
-            The first element of each tuple must be the wire_pkey.
         """
-        # if DEBUG:
-        #     print("// sink node {} connected to source {}".format(
-        #         node_pkey, self.source_wire_pkey))
-
-        # if incoming_wire_pkey is not None:
-        #     assert node_pkey not in self.incoming_wire_map, node_pkey
-        #     self.incoming_wire_map[node_pkey] = incoming_wire_pkey
-
-        # if pip is not None:
-        #     self.pips[node_pkey] = pip
-
-        # self.parent_nodes[node_pkey] = parent_node_pkey
-
-        # wire_rows = get_wires_in_node(node_pkey)
-
-        # src = self.source_wire_pkey
-        # rt_wires = self.route_wire_pkeys
-        # for wire_pkey in (w[0] for w in wire_rows):
-        #     net_map[wire_pkey].add(src)
-        #     rt_wires.add(wire_pkey)
         if DEBUG:
             print("// sink node {} connected to source {}".format(
                 node_pkey, self.source_wire_pkey))
-                
+
         if incoming_wire_pkey is not None:
             assert node_pkey not in self.incoming_wire_map, node_pkey
             self.incoming_wire_map[node_pkey] = incoming_wire_pkey
-            
+
         if pip is not None:
             self.pips[node_pkey] = pip
-            
+
         self.parent_nodes[node_pkey] = parent_node_pkey
-        
-        for wire_pkey in get_wires_in_node(node_pkey):
-            if wire_pkey not in net_map:
-                net_map[wire_pkey] = set()
-            net_map[wire_pkey].add(self.source_wire_pkey)
+
+        # if wire_rows is None:
+        #     wire_rows = get_wires_in_node(node_pkey)
+
+        for wire_pkey in (w[0] for w in wire_rows):
+            net_map[wire_pkey].append(self.source_wire_pkey)
             self.route_wire_pkeys.add(wire_pkey)
             
 
@@ -311,13 +292,13 @@ class Net(object):
         parent_node_pkey = None
         pip = None
         source_node_pkey = get_node_pkey(self.source_wire_pkey)
-        wire_rows = None
 
+        fields = "pkey, phy_tile_pkey, wire_in_tile_pkey"
         while source_node_pkey is not None:
-            self.add_node(net_map, source_node_pkey, parent_node_pkey, pip=pip)
+            wire_rows = get_wire_rows_in_node(source_node_pkey, fields=fields)
+            self.add_node(net_map, source_node_pkey, parent_node_pkey, wire_rows, pip=pip)
             parent_node_pkey = source_node_pkey
-            source_node_pkey, pip, wire_rows = find_downstream_node(source_node_pkey)
-
+            source_node_pkey, pip = find_downstream_node(wire_rows)
 
     def prune_antennas(self, sink_node_pkeys):
         """Remove entries from parent_nodes that belong to antenna wires.
@@ -480,6 +461,101 @@ def replace_tile(pip, phy_tile_pkey):
     return tile_name + pip[len(tile_type):]
 
 
+
+
+def check_for_const_source(c, sink_wire_pkey, sink_node_pkey, 
+                           wire_in_tile_pkey, phy_tile_pkey, tile_name, 
+                           net_map, nets, wires,):
+    c.execute("SELECT site_wire_pkey FROM node WHERE pkey = ?",
+                  (sink_node_pkey, ))
+    site_wire_pkey = c.fetchone()[0]
+    if site_wire_pkey is None:
+        return False
+    
+    try:
+        upstream_sink_wire_in_tile_pkey, pip = check_for_default(
+            wire_in_tile_pkey)
+    except AssertionError as e:
+        # This means a gnd lut generator has been missed. Just pass for now
+        # (skipping will cause it to either be left empty or HARD0).
+        print(
+            f"Warning: Missed a gnd lut generator driving {tile_name}/{wire_name}"
+        )
+        upstream_sink_wire_in_tile_pkey = None
+        pip = None
+
+    if upstream_sink_wire_in_tile_pkey is not None:
+        if pip is not None:
+            pip = replace_tile(pip, phy_tile_pkey)
+        upstream_sink_wire_pkey = get_wire(
+            phy_tile_pkey, upstream_sink_wire_in_tile_pkey)
+
+        if upstream_sink_wire_pkey in net_map:
+            if DEBUG:
+                print(
+                    "// {}/{} is connected to net via wire_pkey {}".format(
+                        tile_name, wire_name, upstream_sink_wire_pkey))
+
+            parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
+            for net in set(net_map[upstream_sink_wire_pkey]):
+                nets[net].add_node(
+                    net_map=net_map,
+                    node_pkey=sink_node_pkey,
+                    parent_node_pkey=parent_pkey,
+                    wire_rows=wires,
+                    incoming_wire_pkey=sink_wire_pkey,
+                    pip=pip,
+                )
+            return True
+
+    c.execute(
+        """
+        SELECT 
+            wit.name, 
+            wit.site_pin_pkey, 
+            sp.name, 
+            sp.direction
+        FROM wire w
+        JOIN wire_in_tile wit ON w.wire_in_tile_pkey = wit.pkey
+        LEFT JOIN site_pin sp ON wit.site_pin_pkey = sp.pkey
+        WHERE w.pkey = ?
+    """, (site_wire_pkey, ))
+
+    wire_name, site_pin_pkey, site_pin, direction = c.fetchone()
+    assert site_pin_pkey is not None
+
+    if direction != "OUT":
+        return False
+    
+    if DEBUG:
+        print("// {}/{} is connected to const".format(
+            tile_name, wire_name))
+
+    if site_pin == "HARD1":
+        nets[ONE_NET].add_node(
+            net_map, sink_node_pkey, parent_node_pkey=ONE_NET, wire_rows=wires)
+    elif site_pin == "HARD0":
+        nets[ZERO_NET].add_node(
+            net_map, sink_node_pkey, parent_node_pkey=ZERO_NET, wire_rows=wires)
+    else:
+        #                 c.execute(
+        #                     """
+        # SELECT name FROM phy_tile WHERE pkey = (SELECT phy_tile_pkey FROM wire WHERE pkey = ?)""",
+        #                     (site_wire_pkey, ),
+        #                 )
+        # tile = c.fetchone()[0]
+        # assert site_pin in ["HARD1", "HARD0"], (sink_node_pkey, tile, wire_name, site_pin)
+        # print(
+        #     f"Warning: {site_pin} in tile {tile} has no active pips and is not "
+        #     +
+        #     "connected to a constant net. Assuming gnd. DEBUG INFO: " +
+        # f"sink_node_pkey={sink_node_pkey}, wire_name={wire_name}")
+        nets[ZERO_NET].add_node(
+            net_map, sink_node_pkey, parent_node_pkey=ZERO_NET, wire_rows=wires)
+
+    return True
+
+
 def expand_sink(
         c: sqlite3.Cursor,
         nets,
@@ -490,7 +566,7 @@ def expand_sink(
 ):
     """Attempt to expand a sink to its source."""
     if sink_wire_pkey in net_map:
-        return
+        return None
 
     if DEBUG:
         c.execute(
@@ -512,15 +588,19 @@ def expand_sink(
     sink_node_pkey = get_node_pkey(sink_wire_pkey)
 
     # Check if there is an upstream active pip on this node.
-    for node_wire_pkey in yield_wires_in_node(sink_node_pkey):
+    fields = "pkey, phy_tile_pkey, wire_in_tile_pkey"
+    wires = get_wire_rows_in_node(sink_node_pkey, fields=fields)
+    # for node_wire_pkey in yield_wires_in_node(sink_node_pkey):
+    for node_wire_pkey in (w[0] for w in wires):
         assert node_wire_pkey not in net_map
 
         if node_wire_pkey in source_to_sink_pip_map:
             upstream_sink_wire_pkey, pip = source_to_sink_pip_map[
                 node_wire_pkey]
 
+            parent_pkey = None
             if upstream_sink_wire_pkey not in net_map:
-                expand_sink(
+                parent_pkey = expand_sink(
                     c=c,
                     nets=nets,
                     net_map=net_map,
@@ -528,130 +608,93 @@ def expand_sink(
                     sink_wire_pkey=upstream_sink_wire_pkey,
                     allow_orphan_sinks=allow_orphan_sinks,
                 )
+            else:
+                parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
 
-            if upstream_sink_wire_pkey in net_map:
+            if parent_pkey is not None:
                 if DEBUG:
                     print(
                         "// {}/{} is connected to net via wire_pkey {}".format(
                             tile_name, wire_name, upstream_sink_wire_pkey))
 
-                parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
+                # parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
                 for net in net_map[upstream_sink_wire_pkey]:
                     nets[net].add_node(
                         net_map=net_map,
                         node_pkey=sink_node_pkey,
                         parent_node_pkey=parent_pkey,
+                        wire_rows=wires,
                         incoming_wire_pkey=node_wire_pkey,
                         pip=pip,
                     )
-                return
+                return sink_node_pkey
 
     # There are no active pips upstream from this node, check if this is a
     # site pin connected to a HARD0 or HARD1 pin.  These are connected to the
     # global ZERO_NET or ONE_NET.
-    if not DEBUG:
-        c.execute(
-            """
-            SELECT 
-                w.wire_in_tile_pkey, 
-                w.phy_tile_pkey, 
-                pt.name, 
-                wit.name
-            FROM wire w
-            JOIN phy_tile pt ON w.phy_tile_pkey = pt.pkey
-            JOIN wire_in_tile wit ON w.wire_in_tile_pkey = wit.pkey
-            WHERE w.pkey = ?
-        """, (sink_wire_pkey, ))
+    c.execute(
+        """
+        SELECT 
+            w.wire_in_tile_pkey, 
+            w.phy_tile_pkey, 
+            pt.name, 
+            wit.name
+        FROM wire w
+        JOIN phy_tile pt ON w.phy_tile_pkey = pt.pkey
+        JOIN wire_in_tile wit ON w.wire_in_tile_pkey = wit.pkey
+        WHERE w.pkey = ?
+    """, (sink_wire_pkey, ))
 
-        wire_in_tile_pkey, phy_tile_pkey, tile_name, wire_name = c.fetchone()
-    c.execute("SELECT site_wire_pkey FROM node WHERE pkey = ?",
-              (sink_node_pkey, ))
-    site_wire_pkey = c.fetchone()[0]
-    if site_wire_pkey is not None:
-        try:
-            upstream_sink_wire_in_tile_pkey, pip = check_for_default(
-                wire_in_tile_pkey)
-        except AssertionError as e:
-            # This means a gnd lut generator has been missed. Just pass for now
-            # (skipping will cause it to either be left empty or HARD0).
-            print(
-                f"Warning: Missed a gnd lut generator driving {tile_name}/{wire_name}"
-            )
-            upstream_sink_wire_in_tile_pkey = None
-            pip = None
-
-        if upstream_sink_wire_in_tile_pkey is not None:
-            if pip is not None:
-                pip = replace_tile(pip, phy_tile_pkey)
-            upstream_sink_wire_pkey = get_wire(
-                phy_tile_pkey, upstream_sink_wire_in_tile_pkey)
-
-            if upstream_sink_wire_pkey in net_map:
-                if DEBUG:
-                    print(
-                        "// {}/{} is connected to net via wire_pkey {}".format(
-                            tile_name, wire_name, upstream_sink_wire_pkey))
-
-                parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
-                for net in net_map[upstream_sink_wire_pkey]:
-                    nets[net].add_node(
-                        net_map=net_map,
-                        node_pkey=sink_node_pkey,
-                        parent_node_pkey=parent_pkey,
-                        incoming_wire_pkey=sink_wire_pkey,
-                        pip=pip,
-                    )
-                return
-
-        c.execute(
-            """
-            SELECT 
-                wit.name, 
-                wit.site_pin_pkey, 
-                sp.name, 
-                sp.direction
-            FROM wire w
-            JOIN wire_in_tile wit ON w.wire_in_tile_pkey = wit.pkey
-            LEFT JOIN site_pin sp ON wit.site_pin_pkey = sp.pkey
-            WHERE w.pkey = ?
-        """, (site_wire_pkey, ))
-
-        wire_name, site_pin_pkey, site_pin, direction = c.fetchone()
-        assert site_pin_pkey is not None
-
-        if direction == "OUT":
-            if DEBUG:
-                print("// {}/{} is connected to const".format(
-                    tile_name, wire_name))
-
-            if site_pin == "HARD1":
-                nets[ONE_NET].add_node(
-                    net_map, sink_node_pkey, parent_node_pkey=ONE_NET)
-            elif site_pin == "HARD0":
-                nets[ZERO_NET].add_node(
-                    net_map, sink_node_pkey, parent_node_pkey=ZERO_NET)
-            else:
-                #                 c.execute(
-                #                     """
-                # SELECT name FROM phy_tile WHERE pkey = (SELECT phy_tile_pkey FROM wire WHERE pkey = ?)""",
-                #                     (site_wire_pkey, ),
-                #                 )
-                # tile = c.fetchone()[0]
-                # assert site_pin in ["HARD1", "HARD0"], (sink_node_pkey, tile, wire_name, site_pin)
-                # print(
-                #     f"Warning: {site_pin} in tile {tile} has no active pips and is not "
-                #     +
-                #     "connected to a constant net. Assuming gnd. DEBUG INFO: " +
-                # f"sink_node_pkey={sink_node_pkey}, wire_name={wire_name}")
-                nets[ZERO_NET].add_node(
-                    net_map, sink_node_pkey, parent_node_pkey=ZERO_NET)
-
-            return
+    wire_in_tile_pkey, phy_tile_pkey, tile_name, wire_name = c.fetchone()
+    if check_for_const_source(c, sink_wire_pkey, sink_node_pkey, 
+                           wire_in_tile_pkey, phy_tile_pkey, tile_name, 
+                           net_map, nets, wires):
+    # Doing this here causes more nets to be gnd than connected to bels - but ony for bels not fully integrated yet.
+        return sink_node_pkey
 
     # No active pips to move upstream, find a ppip upstream
-    fields = "pkey, phy_tile_pkey, wire_in_tile_pkey"
-    for row in yield_wire_rows_in_node(sink_node_pkey, fields=fields):
+    # fields = "pkey, phy_tile_pkey, wire_in_tile_pkey"
+    # for row in yield_wire_rows_in_node(sink_node_pkey, fields=fields):
+    for row in wires:
         node_wire_pkey, phy_tile_pkey, wire_in_tile_pkey = row
+
+        # assert node_wire_pkey not in net_map
+        
+        # if node_wire_pkey in source_to_sink_pip_map:
+        #     upstream_sink_wire_pkey, pip = source_to_sink_pip_map[
+        #         node_wire_pkey]
+
+        #     parent_pkey = None
+        #     if upstream_sink_wire_pkey not in net_map:
+        #         parent_pkey = expand_sink(
+        #             c=c,
+        #             nets=nets,
+        #             net_map=net_map,
+        #             source_to_sink_pip_map=source_to_sink_pip_map,
+        #             sink_wire_pkey=upstream_sink_wire_pkey,
+        #             allow_orphan_sinks=allow_orphan_sinks,
+        #         )
+        #         if parent_pkey is not None:
+        #             assert upstream_sink_wire_pkey in net_map
+        #     else:
+        #         parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
+
+        #     if upstream_sink_wire_pkey in net_map:
+        #         if DEBUG:
+        #             print(
+        #                 "// {}/{} is connected to net via wire_pkey {}".format(
+        #                     tile_name, wire_name, upstream_sink_wire_pkey))
+
+        #         for net in set(net_map[upstream_sink_wire_pkey]):
+        #             nets[net].add_node(
+        #                 net_map=net_map,
+        #                 node_pkey=sink_node_pkey,
+        #                 parent_node_pkey=parent_pkey,
+        #                 wire_rows=wires,
+        #                 incoming_wire_pkey=node_wire_pkey,
+        #                 pip=pip,
+        #             )
+        #         return sink_node_pkey
 
         upstream_sink_wire_in_tile_pkey, pip = check_for_default(
             wire_in_tile_pkey)
@@ -667,9 +710,9 @@ def expand_sink(
                 ),
             )
             upstream_sink_wire_pkey = c.fetchone()[0]
-
+            parent_pkey = None
             if upstream_sink_wire_pkey not in net_map:
-                expand_sink(
+                parent_pkey = expand_sink(
                     c=c,
                     nets=nets,
                     net_map=net_map,
@@ -677,37 +720,49 @@ def expand_sink(
                     sink_wire_pkey=upstream_sink_wire_pkey,
                     allow_orphan_sinks=allow_orphan_sinks,
                 )
+                # if parent_pkey is not None:
+                #     assert upstream_sink_wire_pkey in net_map
+            else:
+                parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
 
-            if upstream_sink_wire_pkey in net_map:
+            if parent_pkey is not None:
                 if DEBUG:
                     print(
                         "// {}/{} is connected to net via wire_pkey {}".format(
                             tile_name, wire_name, upstream_sink_wire_pkey))
 
-                parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
-                for net in net_map[upstream_sink_wire_pkey]:
+                # parent_pkey = get_node_pkey(upstream_sink_wire_pkey)
+                for net in set(net_map[upstream_sink_wire_pkey]):
                     nets[net].add_node(
                         net_map=net_map,
                         node_pkey=sink_node_pkey,
                         parent_node_pkey=parent_pkey,
+                        wire_rows=wires,
                         incoming_wire_pkey=node_wire_pkey,
                         pip=pip,
                     )
-                return
+                return sink_node_pkey
 
+    # if check_for_const_source(c, sink_wire_pkey, sink_node_pkey, 
+    #                                wire_in_tile_pkey, phy_tile_pkey, tile_name, 
+    #                                net_map, nets, wires):
+    #     return sink_node_pkey
+    
     # For Zynq PSS tiles ignore unconnected sinks. The fact that a sink is
     # connected or not is used to determine whether the PS7 is in use.
     is_pss = tile_name.startswith("PSS")
     if is_pss:
-        return
+        return None
 
     # There does not appear to be an upstream connection, handle it.
-    if allow_orphan_sinks:
-        ERROR_FILE.write(
-            "// ERROR, failed to find source for node = {} ({}/{})\n".format(
-                sink_node_pkey, tile_name, wire_name))
-    else:
+    if not allow_orphan_sinks:
         assert False, (sink_node_pkey, tile_name, wire_name, sink_wire_pkey)
+    
+    ERROR_FILE.write(
+        "// ERROR, failed to find source for node = {} ({}/{})\n".format(
+            sink_node_pkey, tile_name, wire_name))
+    return None
+        
 
 
 def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks,
@@ -722,8 +777,8 @@ def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks,
     or 1 when connected to a constant net).
 
     """
-    assert type(net_map) == defaultdict, type(net_map)
-    assert net_map.default_factory == set
+    # assert type(net_map) == defaultdict, type(net_map)
+    # assert net_map.default_factory == set
     assert all(w in wire_pkey_to_wire for w in unrouted_sinks)
     assert all(w in wire_pkey_to_wire for w in unrouted_sources)
 
@@ -761,6 +816,7 @@ def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks,
     nets[ONE_NET] = Net(ONE_NET)
 
     check_for_default.cache_clear()
+
     for wire_pkey in unrouted_sinks:
         expand_sink(
             c=c,
@@ -772,7 +828,7 @@ def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks,
         )
 
         if wire_pkey in net_map:
-            for source_wire_pkey in net_map[wire_pkey]:
+            for source_wire_pkey in set(net_map[wire_pkey]):
                 if source_wire_pkey == ZERO_NET:
                     yield wire_pkey_to_wire[wire_pkey], 0
                 elif source_wire_pkey == ONE_NET:

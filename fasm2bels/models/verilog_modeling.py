@@ -2163,7 +2163,11 @@ class Module(object):
 
         """
         self.nets = {}
-        self.net_map = defaultdict(set)
+        # net_map = defaultdict(set)
+        import array
+
+        # 'i' stands for signed 32-bit integer. Use 'q' for 64-bit if your pkeys are huge.
+        self.net_map = defaultdict(lambda: array.array('i'))
 
         for sink_wire_pkey, source_wire_pkey, pip in self.active_pips:
             assert source_wire_pkey not in self.source_to_sink_pip_map
@@ -2183,7 +2187,7 @@ class Module(object):
                 source_to_sink_pip_map=self.source_to_sink_pip_map,
         ):
             self.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
-
+ 
         self.handle_post_route_cleanup()
 
     def output_verilog(self):
