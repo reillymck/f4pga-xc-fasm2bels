@@ -29,12 +29,17 @@ def init_utils(conn: sqlite3.Connection):
     _c = conn.cursor()
 
 """
-get_tile_type_pkey - avg: 0.99 hits: 5759796 misses: 74136
+get_tile_type_pkey - avg: 98.94% hits: hits=6912659, misses=74136
 get_wire_in_tile_pkey - avg: 1.00 hits: 5832213 misses: 1719
 get_wire - avg: 0.04 hits: 321977 misses: 7683133
 maybe_get_wire - avg: 0.17 hits: 1152863 misses: 5833932
 get_node_pkey (No max size)- avg: 0.56 hits: 9387256 misses: 7418729 
 get_node_pkey (max 131072) - avg: 0.39, hits=6582809, misses=10223176
+
+GWC res: perc = 20.39% CacheInfo(hits=617252, misses=2409633, maxsize=None, currsize=2409633)
+get_wire_in_tile_pkey hit %: 99.94%. info: CacheInfo(hits=6987949, misses=4417, maxsize=None, currsize=4417)
+get_tile_type_pkey hit %: 98.94%. info: CacheInfo(hits=6912659, misses=74136, maxsize=None, currsize=74136)
+get_wire_cached hit %: 82.95%. info: CacheInfo(hits=293694, misses=60353, maxsize=None, currsize=60353)
 """
 
 @functools.lru_cache(maxsize=None)
@@ -49,33 +54,43 @@ def get_wire_in_tile_pkey(tile_type_pkey, wire_name):
     _c.execute(
         'SELECT pkey FROM wire_in_tile WHERE name = ? AND phy_tile_type_pkey = ?',
         (wire_name, tile_type_pkey))
-    return _c.fetchone()
+    result = _c.fetchone()
+    return result[0] if result is not None else None
 
 
 # @functools.lru_cache(maxsize=None)
 def get_wire(phy_tile_pkey, wire_in_tile_pkey):
     _c.execute(
-        "SELECT pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?;",
+        "SELECT pkey, node_pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?;",
         (
             wire_in_tile_pkey,
             phy_tile_pkey,
         ))
-    return _c.fetchone()[0]
+    return _c.fetchone()
 
+@functools.lru_cache(maxsize=131072)
+def get_wire_cached(phy_tile_pkey, wire_in_tile_pkey):
+    _c.execute(
+        "SELECT pkey, node_pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?;",
+        (
+            wire_in_tile_pkey,
+            phy_tile_pkey,
+        ))
+    return _c.fetchone()
 
 # @functools.lru_cache(maxsize=None)
 def maybe_get_wire(tile, wire):
     phy_tile_pkey, tile_type_pkey = get_tile_type_pkey(tile)
 
-    result = get_wire_in_tile_pkey(tile_type_pkey, wire)
-    if result is None:
+    wire_in_tile_pkey = get_wire_in_tile_pkey(tile_type_pkey, wire)
+    if wire_in_tile_pkey is None:
         return None
 
-    wire_in_tile_pkey = result[0]
-    return get_wire(phy_tile_pkey, wire_in_tile_pkey)
+    res = get_wire(phy_tile_pkey, wire_in_tile_pkey)
+    return res[0] if res is not None else None
 
 
-@functools.lru_cache(maxsize=None)
+# @functools.lru_cache(maxsize=None)
 def get_node_pkey(wire_pkey):
     _c.execute("SELECT node_pkey FROM wire WHERE pkey = ?", (wire_pkey, ))
     return _c.fetchone()[0]
@@ -86,22 +101,14 @@ def get_wires_in_node(node_pkey):
     return _c.fetchall()
 
 
-def yield_wires_in_node(node_pkey):
-    c = _conn.cursor()
-    c.execute("SELECT pkey FROM wire WHERE node_pkey = ?", (node_pkey, ))
-    for row in c:
-        yield row[0]
-
-
 def get_wire_rows_in_node(node_pkey, fields="*"):
     _c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ?", (node_pkey, ))
     return _c.fetchall()
 
-def yield_wire_rows_in_node(node_pkey, fields="*"):
-    c = _conn.cursor()
-    c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ?", (node_pkey, ))
-    for row in c:
-        yield row
+
+def get_filtered_wire_rows_in_node(node_pkey, exclude_wire_pkey, fields="*"):
+    _c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ? AND pkey != ?", (node_pkey, exclude_wire_pkey))
+    return _c.fetchall()
 
 
 def get_tile_type(tile_name):

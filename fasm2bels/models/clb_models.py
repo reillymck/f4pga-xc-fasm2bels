@@ -39,13 +39,13 @@ def get_clb_site(db, grid, tile, site):
 def get_lut_init(site, lut):
     """ Return the INIT value for the specified LUT. """
     init = site.decode_multi_bit_feature('{}LUT.INIT'.format(lut))
-    return "64'b{:064b}".format(init)
+    return f"64'b{init:064b}"
 
 
 def get_lut_hex_init(site, lut):
     """ Return the INIT value for the specified LUT. """
     init = site.decode_multi_bit_feature('{}LUT.INIT'.format(lut))
-    return "64'h{:016x}".format(init)
+    return f"64'h{init:016x}"
 
 
 def get_shifted_lut_init(site, lut, shift=0):

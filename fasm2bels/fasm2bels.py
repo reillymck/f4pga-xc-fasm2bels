@@ -60,7 +60,8 @@ from .models.dsp_models import process_dsp
 
 from .database.create_channels import create_channels
 from .database.connection_database_cache import DatabaseCache
-from .database.connection_db_utils import get_tile_type, init_utils
+from .database.connection_db_utils import (get_tile_type, init_utils, 
+                                           get_wire_in_tile_pkey, get_tile_type_pkey)
 
 from .lib.parse_pcf import parse_simple_pcf
 from .lib.parse_xdc import parse_simple_xdc
@@ -161,6 +162,7 @@ def interpreter(local=None):
     """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
     import atexit
     import code
+    import os
     import readline
     import rlcompleter
     if local is None:
@@ -544,6 +546,17 @@ def main():
     # insert_usr_access(top, db)
 
     # interpreter(locals())
+    global get_wire_in_tile_pkey, get_tile_type_pkey
+    if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
+        for func in (get_wire_in_tile_pkey, get_tile_type_pkey):
+            if 'cache_info' in dir(func):
+                info = func.cache_info()
+                if info.misses:
+                    hit_perc = (info.hits / (info.hits + info.misses) * 100) 
+                    print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
+
+    get_wire_in_tile_pkey.cache_clear()
+    get_tile_type_pkey.cache_clear() 
 
     top.make_routes(allow_orphan_sinks=args.allow_orphan_sinks)
 
@@ -604,9 +617,15 @@ def main():
         for stat in top_stats[:100]:
             print(str(stat).replace('/home/reilly/retime/third_party/fasm2bels/', ''))
         
-
-    # from .database.connection_db_utils import get_node_pkey
-    # print(f"node pkey cache: {get_node_pkey.cache_info()}")
+    if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
+        from .database.connection_db_utils import get_wire, maybe_get_wire, get_wire_in_tile_pkey, get_tile_type_pkey, get_node_pkey, get_wire_cached
+        from .make_routes import check_for_default, check_downstream_default
+        for func in (get_wire, maybe_get_wire, get_wire_in_tile_pkey, get_tile_type_pkey, get_node_pkey, get_wire_cached, check_for_default, check_downstream_default):
+            if 'cache_info' in dir(func):
+                info = func.cache_info()
+                if info.misses:
+                    hit_perc = (info.hits / (info.hits + info.misses) * 100) 
+                    print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
 
 
 if __name__ == "__main__":

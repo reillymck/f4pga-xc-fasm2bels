@@ -17,6 +17,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import array
 from collections import defaultdict
 import re
 
@@ -216,10 +217,6 @@ def cleanup_hrow(top, site):
     # Re-route the clock signal having the BUFHCE shorted. This will
     # create new net(s)
     nets = {}
-    # net_map = defaultdict(set)
-    import array
-    
-    # 'i' stands for signed 32-bit integer. Use 'q' for 64-bit if your pkeys are huge.
     net_map = defaultdict(lambda: array.array('i'))
 
     for sink_wire, src_wire in make_routes(

@@ -17,6 +17,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import array
 import functools
 import re
 
@@ -24,7 +25,9 @@ import fasm
 from collections import defaultdict
 
 from .utils import make_bus, flatten_wires, unescape_verilog_name, escape_verilog_name
-from fasm2bels.make_routes import init_defaults, make_routes, ONE_NET, ZERO_NET, prune_antennas
+from fasm2bels.make_routes import (init_defaults, make_routes, ONE_NET, 
+                                   ZERO_NET, prune_antennas, 
+                                   check_for_default, check_downstream_default)
 from fasm2bels.database.connection_db_utils import get_wire_pkey, maybe_get_wire
 from ..lib.interchange import create_site_routing
 """ Core classes for modelling a bitstream back into verilog and routes.
@@ -1094,7 +1097,6 @@ class Site(object):
         """
 
         value = 0
-
         for f in self.set_features:
             if f.feature == feature:
                 for canon_f in fasm.canonical_features(f):
@@ -1175,7 +1177,11 @@ class Site(object):
                 assert sink_idx is None
                 sink_idx = idx
 
-        assert sink_idx is not None, (bel, bel_pin, sink)
+        if sink_idx is None:
+            sinks = ', '.join(f'{bel.name}.{pin}' for bel, pin in self.sinks[sink])
+            err_info = (f"{self.tile}/{self.site.name}/{bel.name}:{bel_pin}"
+            + f" {sink} not in [{sinks}]")
+            raise AssertionError(err_info)
         self.sinks[sink][sink_idx] = None
         del bel.connections[bel_pin]
 
@@ -2163,10 +2169,8 @@ class Module(object):
 
         """
         self.nets = {}
-        # net_map = defaultdict(set)
-        import array
 
-        # 'i' stands for signed 32-bit integer. Use 'q' for 64-bit if your pkeys are huge.
+        # 'i', signed 32-bit integer. the largest pkey should fit.
         self.net_map = defaultdict(lambda: array.array('i'))
 
         for sink_wire_pkey, source_wire_pkey, pip in self.active_pips:
@@ -2184,10 +2188,20 @@ class Module(object):
                 allow_orphan_sinks=allow_orphan_sinks,
                 nets=self.nets,
                 net_map=self.net_map,
-                source_to_sink_pip_map=self.source_to_sink_pip_map,
+                source_to_sink_pip_map=self.source_to_sink_pip_map
         ):
             self.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
- 
+
+        import os
+        if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
+            for func in (check_for_default, check_downstream_default):
+                if 'cache_info' in dir(func):
+                    info = func.cache_info()
+                    if info.misses:
+                        hit_perc = (info.hits / (info.hits + info.misses) * 100) 
+                        print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
+                        func.cache_clear()
+
         self.handle_post_route_cleanup()
 
     def output_verilog(self):
@@ -2299,17 +2313,16 @@ set net [get_nets -of_object $pin]""".format(
                 )
 
             # If the ZERO_NET or ONE_NET is not used, do not emit it.
-            fixed_route = list(net.make_fixed_route(self.conn))
-            maybe_const_route = ' '.join(fixed_route).replace(' ', '')
+            fixed_route = list(net.make_fixed_route())
+            maybe_const_route = ''.join(fixed_route).replace(' ', '')
             if maybe_const_route.replace('{}','') == '[list]':
                 assert net_wire_pkey in [ZERO_NET, ONE_NET]
                 continue
 
-            yield """set route {fixed_route}""".format(
-                fixed_route=' '.join(fixed_route))
+            yield f"set route {' '.join(fixed_route)}"
 
             # Remove extra {} elements required to construct 1-length lists.
-            yield """set_property FIXED_ROUTE $route $net"""
+            yield "set_property FIXED_ROUTE $route $net"
 
     def output_interchange_nets(self, constant_nets):
         """ Output nets in format suitable for interchange.

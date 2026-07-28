@@ -204,8 +204,9 @@ class TestEquivalence(unittest.TestCase):
                 
             return True
 
-        self.assertTrue(compare(os.path.join(
-            golden_file_temp_dir.name, 'top_bit.golden.v'), tmp_top_v))
+
+        golden = os.path.join(golden_file_temp_dir.name, 'top_bit.golden.v')
+        self.assertTrue(compare(golden, tmp_top_v), f"{golden} and {tmp_top_v} differ")
 
         golden_file_temp_dir.cleanup()
 

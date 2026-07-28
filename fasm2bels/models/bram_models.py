@@ -24,6 +24,41 @@ import fasm
 
 from .verilog_modeling import Bel, Site, make_inverter_path
 
+def interpreter(local=None):
+    """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
+    import atexit
+    import code
+    import os
+    import readline
+    import rlcompleter
+    if local is None:
+        local = globals().copy()
+    else:
+        local.update(globals())
+
+    completer = rlcompleter.Completer(local)
+
+    # Enable tab completion
+    # Define the history file path
+    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
+
+    # Read existing history if available
+    try:
+        readline.read_history_file(history_file)
+    except FileNotFoundError:
+        pass
+
+    # Set the maximum number of lines in the history file
+    readline.set_history_length(50)
+
+    # Register a function to write the history on exit
+    atexit.register(readline.write_history_file, history_file)
+
+    # Enable tab completion
+    readline.set_completer(completer.complete)
+    readline.parse_and_bind("tab: complete")
+    code.interact(local=local)
+
 
 def get_init(features, target_features, invert, width):
     """Returns INIT argument for specified feature.
@@ -93,7 +128,7 @@ def get_bram36_site(db, grid, tile):
     assert False, sites
 
 
-def eligible_for_merge(top, bram_sites, tile_features, verbose=False):
+def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     """Returns True if the two BRAM18's in this tile can be merged into a BRAM36.
 
     Parameters
@@ -443,8 +478,10 @@ def clean_brams(top, bram_sites, bram36_site, tile_features, verbose=False):
     if not eligible_for_merge(top, bram_sites, tile_features, verbose=verbose):
         if verbose:
             print("Don't merge")
+        
         for bram in bram_sites:
             clean_up_to_bram18(top, bram)
+
         top.remove_site(bram36_site)
     else:
         if verbose:

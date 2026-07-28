@@ -17,8 +17,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import site
-
 from .verilog_modeling import Site, Bel
 
 # =============================================================================
