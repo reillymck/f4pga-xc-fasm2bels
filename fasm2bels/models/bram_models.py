@@ -22,42 +22,8 @@ import re
 
 import fasm
 
-from .verilog_modeling import Bel, Site, make_inverter_path
-
-def interpreter(local=None):
-    """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
-    import atexit
-    import code
-    import os
-    import readline
-    import rlcompleter
-    if local is None:
-        local = globals().copy()
-    else:
-        local.update(globals())
-
-    completer = rlcompleter.Completer(local)
-
-    # Enable tab completion
-    # Define the history file path
-    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
-
-    # Read existing history if available
-    try:
-        readline.read_history_file(history_file)
-    except FileNotFoundError:
-        pass
-
-    # Set the maximum number of lines in the history file
-    readline.set_history_length(50)
-
-    # Register a function to write the history on exit
-    atexit.register(readline.write_history_file, history_file)
-
-    # Enable tab completion
-    readline.set_completer(completer.complete)
-    readline.parse_and_bind("tab: complete")
-    code.interact(local=local)
+from .verilog_modeling import Bel, Site
+from .utils import make_inverter_path
 
 
 def get_init(features, target_features, invert, width):
@@ -91,8 +57,7 @@ def get_init(features, target_features, invert, width):
     if invert:
         final_init ^= (2**width) - 1
 
-    return "{{width}}'h{{init:0{}X}}".format(int(math.ceil(width / 4))).format(
-        width=width, init=final_init)
+    return f"{width}'h{final_init:0{math.ceil(width / 4)}X}"
 
 
 def get_bram_site(db, grid, tile, site):
@@ -127,7 +92,6 @@ def get_bram36_site(db, grid, tile):
 
     assert False, sites
 
-
 def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     """Returns True if the two BRAM18's in this tile can be merged into a BRAM36.
 
@@ -146,31 +110,18 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     bram_y1 = bram_sites[1].maybe_get_bel("RAMB18E1")
     assert bram_y1 is not None
 
-    def check_wire_match(wire_base, nwires):
+    matching_wires = (("WEA", 4), ("WEBWE", 8), ("ADDRARDADDR", 14), 
+                      ("ADDRATIEHIGH", 2), ("ADDRBWRADDR", 14), ("ADDRBTIEHIGH", 2))
+
+    for wire_base, nwires in matching_wires:
         for idx in range(nwires):
-            wire = "{}{}".format(wire_base, idx)
+            wire = f"{wire_base}{idx}"
             source_a = top.find_source_from_sink(bram_sites[0], wire)
             source_b = top.find_source_from_sink(bram_sites[1], wire)
             if source_a != source_b:
                 if verbose:
-                    print("Cannot merge because wire {}, {} != {}".format(
-                        wire, source_a, source_b))
+                    print(f"Cannot merge because wire {wire}, {source_a} != {source_b}")
                 return False
-
-        return True
-
-    if not check_wire_match("WEA", 4):
-        return False
-    if not check_wire_match("WEBWE", 8):
-        return False
-    if not check_wire_match("ADDRARDADDR", 14):
-        return False
-    if not check_wire_match("ADDRATIEHIGH", 2):
-        return False
-    if not check_wire_match("ADDRBWRADDR", 14):
-        return False
-    if not check_wire_match("ADDRBTIEHIGH", 2):
-        return False
 
     for param in [
             "IS_CLKARDCLK_INVERTED",
@@ -195,23 +146,23 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
         if bram_y0.parameters[param] != bram_y1.parameters[param]:
             if verbose:
                 print("Cannot merge because parameter {}, {} != {}".format(
-                    param, bram_y0.parameters[param],
-                    bram_y1.parameters[param]))
+                    param, bram_y0.parameters[param], bram_y1.parameters[param]))
             return False
 
     for rw in ["READ", "WRITE"]:
         for ab in "AB":
-            feature = "{}_WIDTH_{}".format(rw, ab)
-            bram36_feature = "RAMB36.BRAM36_{}_1".format(feature)
-            if bram_y0.parameters[feature] == 4 and bram_y1.parameters[
-                    feature] == 4:
-                if bram36_feature not in tile_features:
-                    if verbose:
-                        print("Cannot merge {} and {} because {} is not set".
-                              format(bram_sites[0].site.name,
-                                     bram_sites[1].site.name, bram36_feature))
+            feature = f"{rw}_WIDTH_{ab}"
+            bram36_feature = f"RAMB36.BRAM36_{feature}_1"
+            y0_val = bram_y0.parameters[feature]
+            y1_val = bram_y1.parameters[feature]
+            if (bram36_feature in tile_features or not (len(set((y0_val, y1_val, 4))) == 1)):
+                continue
 
-                    return False
+            if verbose:
+                sites_str = f"{bram_sites[0].site.name} and {bram_sites[1].site.name}"
+                print(f"Cannot merge {sites_str} because {bram36_feature} is not set")
+
+            return False
 
     return True
 
@@ -226,11 +177,11 @@ def clean_up_to_bram18(top, site):
     assert bel is not None
 
     for idx in range(2):
-        bel.unmap_bel_pin(bel.bel, "ADDRATIEHIGH{}".format(idx))
-        bel.unmap_bel_pin(bel.bel, "ADDRBTIEHIGH{}".format(idx))
+        bel.unmap_bel_pin(bel.bel, f"ADDRATIEHIGH{idx}")
+        bel.unmap_bel_pin(bel.bel, f"ADDRBTIEHIGH{idx}")
 
-        site.mask_sink(bel, "ADDRATIEHIGH[{}]".format(idx))
-        site.mask_sink(bel, "ADDRBTIEHIGH[{}]".format(idx))
+        site.mask_sink(bel, f"ADDRATIEHIGH[{idx}]")
+        site.mask_sink(bel, f"ADDRBTIEHIGH[{idx}]")
 
     bel.unmap_bel_pin(bel.bel, "REGCLKB")
     bel.unmap_bel_pin(bel.bel, "REGCLKARDRCLK")
@@ -309,81 +260,51 @@ def clean_up_to_bram36(top, site):
     assert bel is not None
 
     for idx in range(15):
-        assert top.find_source_from_sink(
-            site, "ADDRARDADDRL{}".format(idx)) == top.find_source_from_sink(
-                site, "ADDRARDADDRU{}".format(idx))
-        assert top.find_source_from_sink(
-            site, "ADDRBWRADDRL{}".format(idx)) == top.find_source_from_sink(
-                site, "ADDRBWRADDRU{}".format(idx))
+        # BRAM18 BEL pins
+        raddr_l = f"ADDRARDADDRL{idx}"
+        raddr_u = f"ADDRARDADDRU{idx}"
+        waddr_l = f"ADDRBWRADDRL{idx}"
+        waddr_u = f"ADDRBWRADDRU{idx}"
+        # BRAM36 Cell pins
+        raddr36 = f"ADDRARDADDR[{idx}]"
+        waddr36 = f"ADDRBWRADDR[{idx}]"
+        assert top.find_source_from_sink(site, raddr_l) == top.find_source_from_sink(site, raddr_u)
+        assert top.find_source_from_sink(site, waddr_l) == top.find_source_from_sink(site, waddr_u)
 
-        site.mask_sink(bel, "ADDRARDADDRU[{}]".format(idx))
-        site.mask_sink(bel, "ADDRBWRADDRU[{}]".format(idx))
+        site.mask_sink(bel, f"ADDRARDADDRU[{idx}]")
+        site.mask_sink(bel, f"ADDRBWRADDRU[{idx}]")
 
-        bel.remap_bel_pin_to_cell_pin(
-            bel.bel,
-            "ADDRARDADDRL{}".format(idx),
-            "ADDRARDADDR[{}]".format(idx),
-        )
-        bel.remap_bel_pin_to_cell_pin(
-            bel.bel,
-            "ADDRBWRADDRL{}".format(idx),
-            "ADDRBWRADDR[{}]".format(idx),
-        )
-        bel.remap_bel_pin_to_cell_pin(
-            bel.bel,
-            "ADDRARDADDRU{}".format(idx),
-            "ADDRARDADDR[{}]".format(idx),
-        )
-        bel.remap_bel_pin_to_cell_pin(
-            bel.bel,
-            "ADDRBWRADDRU{}".format(idx),
-            "ADDRBWRADDR[{}]".format(idx),
-        )
+        bel.remap_bel_pin_to_cell_pin(bel.bel, raddr_l, raddr36)
+        bel.remap_bel_pin_to_cell_pin(bel.bel, waddr_l, waddr36)
+        bel.remap_bel_pin_to_cell_pin(bel.bel, raddr_u, raddr36)
+        bel.remap_bel_pin_to_cell_pin(bel.bel, waddr_u, waddr36)
 
-        site.rename_sink(bel, "ADDRARDADDRL[{}]".format(idx),
-                         "ADDRARDADDR[{}]".format(idx))
-        site.rename_sink(bel, "ADDRBWRADDRL[{}]".format(idx),
-                         "ADDRBWRADDR[{}]".format(idx))
+        site.rename_sink(bel, f"ADDRARDADDRL[{idx}]", raddr36)
+        site.rename_sink(bel, f"ADDRBWRADDRL[{idx}]", waddr36)
 
     site.rename_sink(bel, "ADDRARDADDRL[15]", "ADDRARDADDR[15]")
     site.rename_sink(bel, "ADDRBWRADDRL[15]", "ADDRBWRADDR[15]")
     bel.remap_bel_pin_to_cell_pin(bel.bel, "ADDRARDADDRL15", "ADDRARDADDR[15]")
     bel.remap_bel_pin_to_cell_pin(bel.bel, "ADDRBWRADDRL15", "ADDRBWRADDR[15]")
 
-    if bel.parameters["WRITE_WIDTH_A"] < 18:
-        for idx in range(4):
-            assert top.find_source_from_sink(
-                site, "WEAL{}".format(idx)) == top.find_source_from_sink(
-                    site, "WEAU{}".format(idx))
-            site.mask_sink(bel, "WEAU[{}]".format(idx))
-            bel.remap_bel_pin_to_cell_pin(
-                bel.bel,
-                "WEAL{}".format(idx),
-                "WEA[0]",
-            )
-            bel.remap_bel_pin_to_cell_pin(
-                bel.bel,
-                "WEAU{}".format(idx),
-                "WEA[0]",
-            )
-
+    if bel.parameters["WRITE_WIDTH_A"] < 18:  # WEA is 1 bit or 4 bits
+        idx_iter = zip(range(4), (0,0,0,0))
     else:
-        for idx in range(4):
-            assert top.find_source_from_sink(
-                site, "WEAL{}".format(idx)) == top.find_source_from_sink(
-                    site, "WEAU{}".format(idx))
-            site.mask_sink(bel, "WEAU[{}]".format(idx))
-            bel.remap_bel_pin_to_cell_pin(
-                bel.bel,
-                "WEAU{}".format(idx),
-                "WEA[{}]".format(idx),
-            )
+        idx_iter = zip(range(4), range(4))
+    
+    for idx, cell_idx in idx_iter:
+        wea_l = f"WEAL{idx}"
+        wea_u = f"WEAU{idx}"
+        assert top.find_source_from_sink(site, wea_l) == top.find_source_from_sink(site, wea_u)
+        site.mask_sink(bel, f"WEAU[{idx}]")
+        bel.remap_bel_pin_to_cell_pin(bel.bel, wea_l, f"WEA[{cell_idx}]")
+        bel.remap_bel_pin_to_cell_pin(bel.bel, wea_u, f"WEA[{cell_idx}]")
 
     if bel.parameters["WRITE_WIDTH_B"] < 18:
         for idx in range(8):
-            assert top.find_source_from_sink(
-                site, "WEBWEL{}".format(idx)) == top.find_source_from_sink(
-                    site, "WEBWEU{}".format(idx))
+            assert top.find_source_from_sink(site,
+                                             "WEBWEL{}".format(idx)) == top.find_source_from_sink(
+                                                 site, "WEBWEU{}".format(idx))
             site.mask_sink(bel, "WEBWEU[{}]".format(idx))
 
         for idx in range(4):
@@ -403,9 +324,9 @@ def clean_up_to_bram36(top, site):
 
     else:
         for idx in range(8):
-            assert top.find_source_from_sink(
-                site, "WEBWEL{}".format(idx)) == top.find_source_from_sink(
-                    site, "WEBWEU{}".format(idx))
+            assert top.find_source_from_sink(site,
+                                             "WEBWEL{}".format(idx)) == top.find_source_from_sink(
+                                                 site, "WEBWEU{}".format(idx))
             site.mask_sink(bel, "WEBWEU[{}]".format(idx))
             bel.remap_bel_pin_to_cell_pin(
                 bel.bel,
@@ -450,9 +371,8 @@ def clean_up_to_bram36(top, site):
             "RSTRAMB",
             "RSTREGB",
     ]:
-        assert top.find_source_from_sink(
-            site, input_wire + "L") == top.find_source_from_sink(
-                site, input_wire + "U")
+        assert top.find_source_from_sink(site, input_wire + "L") == top.find_source_from_sink(
+            site, input_wire + "U")
         site.mask_sink(bel, input_wire + "U")
         bel.remap_bel_pin_to_cell_pin(bel.bel, input_wire + "U", input_wire)
 
@@ -460,14 +380,12 @@ def clean_up_to_bram36(top, site):
             "REGCLKB",
             "REGCLKARDRCLK",
     ]:
-        assert top.find_source_from_sink(
-            site, input_wire + "L") == top.find_source_from_sink(
-                site, input_wire + "U")
+        assert top.find_source_from_sink(site, input_wire + "L") == top.find_source_from_sink(
+            site, input_wire + "U")
         site.mask_sink(bel, input_wire + "U")
 
-    assert top.find_source_from_sink(
-        site, "RSTRAMARSTRAMLRST") == top.find_source_from_sink(
-            site, "RSTRAMARSTRAMU")
+    assert top.find_source_from_sink(site, "RSTRAMARSTRAMLRST") == top.find_source_from_sink(
+        site, "RSTRAMARSTRAMU")
 
     site.mask_sink(bel, "RSTRAMARSTRAMU")
     bel.remap_bel_pin_to_cell_pin(bel.bel, "RSTRAMARSTRAMU", "RSTRAMARSTRAM")
@@ -478,7 +396,7 @@ def clean_brams(top, bram_sites, bram36_site, tile_features, verbose=False):
     if not eligible_for_merge(top, bram_sites, tile_features, verbose=verbose):
         if verbose:
             print("Don't merge")
-        
+
         for bram in bram_sites:
             clean_up_to_bram18(top, bram)
 
@@ -556,18 +474,14 @@ def process_bram_site(top, features, set_features):
     ]
 
     for pidx in range(8):
-        parameter_binds.append(("INITP_0{}".format(pidx),
-                                ["INITP_0{}".format(pidx)], False, 256))
+        parameter_binds.append(("INITP_0{}".format(pidx), ["INITP_0{}".format(pidx)], False, 256))
 
     for idx in range(0x40):
-        parameter_binds.append(("INIT_{:02X}".format(idx),
-                                ["INIT_{:02X}".format(idx)], False, 256))
+        parameter_binds.append(("INIT_{:02X}".format(idx), ["INIT_{:02X}".format(idx)], False, 256))
 
     for vparam, fparam, invert, width in parameter_binds:
         bel.parameters[vparam] = get_init(
-            features, [make_target_feature(p) for p in fparam],
-            invert=invert,
-            width=width)
+            features, [make_target_feature(p) for p in fparam], invert=invert, width=width)
 
     bel.parameters["DOA_REG"] = int("DOA_REG" in set_features)
     bel.parameters["DOB_REG"] = int("DOB_REG" in set_features)
@@ -692,11 +606,11 @@ def process_bram_site(top, features, set_features):
             "RSTREGARSTREG",
             "RSTREGB",
     ):
-        bel.parameters["IS_{}_INVERTED".format(wire)] = int(
-            not "ZINV_{}".format(wire) in set_features)
+        inv_key = f"IS_{wire}_INVERTED"
+        inv_val = int(not f"ZINV_{wire}" in set_features)
+        bel.parameters[inv_key] = inv_val
 
-        site_pips = make_inverter_path(
-            wire, bel.parameters["IS_{}_INVERTED".format(wire)])
+        site_pips = make_inverter_path(wire, inv_val)
 
         wire_name = make_wire(wire)
         site.add_sink(
@@ -714,7 +628,7 @@ def process_bram_site(top, features, set_features):
             "REGCLKB",
     ):
 
-        wire_inverted = not "ZINV_{}".format(wire) in set_features
+        wire_inverted = not f"ZINV_{wire}" in set_features
         site_pips = make_inverter_path(wire, wire_inverted)
 
         wire_name = make_wire(wire)
@@ -932,8 +846,7 @@ def remap_init(parameters):
 
     # First convert FASM parameters into bitarray's.
     for idx in range(0x10):
-        init[("P",
-              idx)] = fasm2bitarray(parameters["INITP_{:02X}".format(idx)])
+        init[("P", idx)] = fasm2bitarray(parameters["INITP_{:02X}".format(idx)])
 
     for idx in range(0x80):
         init[("", idx)] = fasm2bitarray(parameters["INIT_{:02X}".format(idx)])
@@ -1018,26 +931,20 @@ def process_bram36_site(top, features, set_features):
     ]
 
     for pidx in range(8):
-        parameter_binds.append(
-            ("INITP_{:02X}".format(pidx),
-             ["RAMB18_Y0.INITP_{:02}".format(pidx)], False, 256))
-        parameter_binds.append(
-            ("INITP_{:02X}".format(pidx + 8),
-             ["RAMB18_Y1.INITP_{:02X}".format(pidx)], False, 256))
+        parameter_binds.append(("INITP_{:02X}".format(pidx), ["RAMB18_Y0.INITP_{:02}".format(pidx)],
+                                False, 256))
+        parameter_binds.append(("INITP_{:02X}".format(pidx + 8),
+                                ["RAMB18_Y1.INITP_{:02X}".format(pidx)], False, 256))
 
     for idx in range(0x40):
-        parameter_binds.append(
-            ("INIT_{:02X}".format(idx), ["RAMB18_Y0.INIT_{:02X}".format(idx)],
-             False, 256))
-        parameter_binds.append(
-            ("INIT_{:02X}".format(idx + 0x40),
-             ["RAMB18_Y1.INIT_{:02X}".format(idx)], False, 256))
+        parameter_binds.append(("INIT_{:02X}".format(idx), ["RAMB18_Y0.INIT_{:02X}".format(idx)],
+                                False, 256))
+        parameter_binds.append(("INIT_{:02X}".format(idx + 0x40),
+                                ["RAMB18_Y1.INIT_{:02X}".format(idx)], False, 256))
 
     for vparam, fparam, invert, width in parameter_binds:
         bel.parameters[vparam] = get_init(
-            features, [make_target_feature(p) for p in fparam],
-            invert=invert,
-            width=width)
+            features, [make_target_feature(p) for p in fparam], invert=invert, width=width)
 
     remap_init(bel.parameters)
 
@@ -1180,8 +1087,7 @@ def process_bram36_site(top, features, set_features):
             not "RAMB18_Y0.ZINV_{}".format(wire) in set_features)
 
         for ul in "UL":
-            site_pips = make_inverter_path(
-                wire + ul, bel.parameters["IS_{}_INVERTED".format(wire)])
+            site_pips = make_inverter_path(wire + ul, bel.parameters["IS_{}_INVERTED".format(wire)])
 
             extra = ""
             if ul == "U":
@@ -1230,10 +1136,8 @@ def process_bram36_site(top, features, set_features):
             "REGCEAREGCE",
             "REGCEB",
     ]:
-        site.add_sink(bel, input_wire, input_wire + "L", bel.bel,
-                      input_wire + "L")
-        site.add_sink(bel, input_wire + "U", input_wire + "U", bel.bel,
-                      input_wire + "U")
+        site.add_sink(bel, input_wire, input_wire + "L", bel.bel, input_wire + "L")
+        site.add_sink(bel, input_wire + "U", input_wire + "U", bel.bel, input_wire + "U")
     """
      WRITE_MODE_A_NO_CHANGE = WRITE_MODE_A_NO_CHANGE
      WRITE_MODE_A_READ_FIRST = WRITE_MODE_A_READ_FIRST
@@ -1268,8 +1172,7 @@ def process_bram36_site(top, features, set_features):
     for input_wire, width in input_wires:
         for idx in range(width):
             wire_name = "{}{}".format(input_wire, idx)
-            site.add_sink(bel, "{}[{}]".format(input_wire, idx), wire_name,
-                          bel.bel, wire_name)
+            site.add_sink(bel, "{}[{}]".format(input_wire, idx), wire_name, bel.bel, wire_name)
 
     bel.set_port_width("WEA", 4)
     bel.set_port_width("WEBWE", 8)
@@ -1282,11 +1185,9 @@ def process_bram36_site(top, features, set_features):
 
     for idx in range(8):
         site_pin = "WEBWEL{}".format(idx)
-        site.add_sink(bel, "WEBWE[{}]".format(idx), site_pin, bel.bel,
-                      site_pin)
+        site.add_sink(bel, "WEBWE[{}]".format(idx), site_pin, bel.bel, site_pin)
         site_pin = "WEBWEU{}".format(idx)
-        site.add_sink(bel, "WEBWEU[{}]".format(idx), site_pin, bel.bel,
-                      site_pin)
+        site.add_sink(bel, "WEBWEU[{}]".format(idx), site_pin, bel.bel, site_pin)
 
     for output_wire, width in [
         ("DOADO", 32),
@@ -1321,13 +1222,11 @@ def process_bram36_site(top, features, set_features):
 
     bel.add_unconnected_port("ECCPARITY", 8, direction="output")
     for idx in range(8):
-        bel.map_bel_pin_to_cell_pin(bel.bel, "ECCPARITY{}".format(idx),
-                                    "ECCPARITY[{}]".format(idx))
+        bel.map_bel_pin_to_cell_pin(bel.bel, "ECCPARITY{}".format(idx), "ECCPARITY[{}]".format(idx))
 
     bel.add_unconnected_port("RDADDRECC", 9, direction="output")
     for idx in range(9):
-        bel.map_bel_pin_to_cell_pin(bel.bel, "RDADDRECC{}".format(idx),
-                                    "RDADDRECC[{}]".format(idx))
+        bel.map_bel_pin_to_cell_pin(bel.bel, "RDADDRECC{}".format(idx), "RDADDRECC[{}]".format(idx))
 
     top.add_site(site)
 
@@ -1483,8 +1382,7 @@ def process_bram(conn, top, tile, features):
         bram36_site = process_bram36_site(top, features, tile_features)
 
         sites[0].set_post_route_cleanup_function(
-            lambda top, site: clean_brams(top, sites, bram36_site, tile_features)
-        )
+            lambda top, site: clean_brams(top, sites, bram36_site, tile_features))
     else:
         for site in sites:
             if site is None:

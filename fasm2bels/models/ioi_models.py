@@ -17,7 +17,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog_modeling import Site, Bel, make_inverter_path
+from .verilog_modeling import Site, Bel
+from .utils import make_inverter_path
 
 # =============================================================================
 
@@ -75,20 +76,17 @@ def cleanup_ilogic(top, site):
         ckb_source = top.find_source_from_sink(site, 'CLKB')
 
         if ck_source is not None and ckb_source is not None and ck_source == ckb_source:
-            is_cb_inverted = bool(
-                int(bel.parameters.get("IS_CB_INVERTED", "0")))
-            bel.parameters["IS_CB_INVERTED"] = "1'b{:d}".format(
-                not is_cb_inverted)
+            is_cb_inverted = bool(int(bel.parameters.get("IS_CB_INVERTED", "0")))
+            bel.parameters["IS_CB_INVERTED"] = "1'b{:d}".format(not is_cb_inverted)
 
             if bel.parameters["IS_CB_INVERTED"] == "1'b1":
                 # Remove non-inverting path
                 site.prune_site_routing(('site_pip', 'CLKBINV', 'CLKB'))
 
                 # Add inverting path to site routing
-                site.link_site_routing([('bel_pin', 'CLKB', 'CLKB',
-                                         'site_source')] +
-                                       make_inverter_path('CLKB', True) +
-                                       [('bel_pin', 'IFF', 'CKB', 'input')])
+                site.link_site_routing([('bel_pin', 'CLKB', 'CLKB', 'site_source')] +
+                                       make_inverter_path('CLKB', True) + [('bel_pin', 'IFF', 'CKB',
+                                                                            'input')])
 
     # Check if we have an ODDR for OQ/TQ
     for oddr in ["ODDR_OQ", "ODDR_TQ"]:
@@ -145,8 +143,7 @@ def process_idelay(top, features):
         else:
             site_pips = make_inverter_path('DATAIN', 0)
 
-        site.add_sink(
-            bel, 'DATAIN', 'DATAIN', bel.bel, 'DATAIN', site_pips=site_pips)
+        site.add_sink(bel, 'DATAIN', 'DATAIN', bel.bel, 'DATAIN', site_pips=site_pips)
 
         if site.has_feature("IS_IDATAIN_INVERTED"):
             bel.parameters['IS_IDATAIN_INVERTED'] = 1
@@ -154,8 +151,7 @@ def process_idelay(top, features):
         else:
             site_pips = make_inverter_path('IDATAIN', 0)
 
-        site.add_sink(
-            bel, 'IDATAIN', 'IDATAIN', bel.bel, 'IDATAIN', site_pips=site_pips)
+        site.add_sink(bel, 'IDATAIN', 'IDATAIN', bel.bel, 'IDATAIN', site_pips=site_pips)
 
         if site.has_feature("IDELAY_VALUE"):
             idelay_value = site.decode_multi_bit_feature('IDELAY_VALUE')
@@ -263,8 +259,7 @@ def process_iserdes(top, site, idelay_site=None):
         'CLKB',
         bel.bel,
         'CLKB',
-        site_pips=make_inverter_path('CLKB',
-                                     bel.parameters['IS_CLKB_INVERTED']))
+        site_pips=make_inverter_path('CLKB', bel.parameters['IS_CLKB_INVERTED']))
     site.add_sink(bel, 'CLKDIV', 'CLKDIV', bel.bel, 'CLKDIV')
 
     site.add_sink(bel, 'RST', 'SR', bel.bel, 'RST', sink_site_type_pin='RST')
@@ -296,8 +291,7 @@ def process_iserdes(top, site, idelay_site=None):
     site.add_sink(bel, 'DYNCLKSEL', 'DYNCLKSEL', bel.bel, 'DYNCLKSEL')
 
     if idelay_site and idelay_site.has_feature("IN_USE") and (
-            idelay_site.has_feature("IDELAY_VALUE")
-            or idelay_site.has_feature("ZIDELAY_VALUE")):
+            idelay_site.has_feature("IDELAY_VALUE") or idelay_site.has_feature("ZIDELAY_VALUE")):
         site.add_sink(bel, 'DDLY', 'DDLY', bel.bel, 'DDLY')
 
         bel.add_unconnected_port('D', None, direction="input")
@@ -324,9 +318,7 @@ def process_iserdes(top, site, idelay_site=None):
         bel.parameters['INIT_Q{}'.format(idx)] = "0" if site.has_feature(
             'IFF.ZINIT_Q{}'.format(idx)) else "1"
 
-    for unused_in in [
-            'SHIFTIN1', 'SHIFTIN2', 'OFB', 'OCLK', 'OCLKB', 'CLKDIVP'
-    ]:
+    for unused_in in ['SHIFTIN1', 'SHIFTIN2', 'OFB', 'OCLK', 'OCLKB', 'CLKDIVP']:
         bel.add_unconnected_port(unused_in, None, direction="input")
         bel.map_bel_pin_to_cell_pin(bel.bel, unused_in, unused_in)
 
@@ -352,15 +344,14 @@ def process_iddr(top, site, idelay_site=None):
     site.add_source(bel, 'Q2', 'Q2', bel.bel, 'Q2')
 
     if idelay_site and idelay_site.has_feature("IN_USE") and (
-            idelay_site.has_feature("IDELAY_VALUE")
-            or idelay_site.has_feature("ZIDELAY_VALUE")):
+            idelay_site.has_feature("IDELAY_VALUE") or idelay_site.has_feature("ZIDELAY_VALUE")):
         site.add_sink(bel, 'D', 'DDLY', bel.bel, 'D')
     else:
         site.add_sink(bel, 'D', 'D', bel.bel, 'D')
 
     # Determine whether we have SET or RESET
-    assert site.has_feature('IFF.ZSRVAL_Q1') == site.has_feature(
-        'IFF.ZSRVAL_Q2'), (site.tile, site.site)
+    assert site.has_feature('IFF.ZSRVAL_Q1') == site.has_feature('IFF.ZSRVAL_Q2'), (site.tile,
+                                                                                    site.site)
 
     if site.has_feature('IFF.ZSRVAL_Q1'):
         site.add_sink(bel, 'R', 'SR', bel.bel, 'SR')
@@ -394,20 +385,8 @@ def process_iddr(top, site, idelay_site=None):
     else:
         bel.parameters['IS_C_INVERTED'] = "1'b1"
 
-    site.add_sink(
-        bel,
-        'C',
-        'CLK',
-        bel.bel,
-        'CK',
-        site_pips=make_inverter_path('CLK', c_inverted))
-    site.add_sink(
-        bel,
-        'CB',
-        'CLKB',
-        bel.bel,
-        'CKB',
-        site_pips=make_inverter_path('CLKB', False))
+    site.add_sink(bel, 'C', 'CLK', bel.bel, 'CK', site_pips=make_inverter_path('CLK', c_inverted))
+    site.add_sink(bel, 'CB', 'CLKB', bel.bel, 'CKB', site_pips=make_inverter_path('CLKB', False))
 
     # IS_CB_INVERTED
     # There seem not to be any bits for this one...
@@ -434,11 +413,9 @@ def process_ilogic_idelay(top, features):
         idelay_aparts = idelay_features[0].feature.split('.')
 
     # tile_name = aparts[0]
-    ioi_ilogic_site = get_ioi_site(top.db, top.grid, ilogic_aparts[0],
-                                   ilogic_aparts[1])
+    ioi_ilogic_site = get_ioi_site(top.db, top.grid, ilogic_aparts[0], ilogic_aparts[1])
     if len(idelay_features):
-        ioi_idelay_site = get_ioi_site(top.db, top.grid, idelay_aparts[0],
-                                       idelay_aparts[1])
+        ioi_idelay_site = get_ioi_site(top.db, top.grid, idelay_aparts[0], idelay_aparts[1])
 
     site = Site(ilogic_features, ioi_ilogic_site)
 
@@ -449,8 +426,7 @@ def process_ilogic_idelay(top, features):
         idelay_site = Site(idelay_features, ioi_idelay_site)
 
     # ILOGICE3 in ISERDES mode
-    if site.has_feature("ISERDES.IN_USE") and site.has_feature(
-            "IDDR_OR_ISERDES.IN_USE"):
+    if site.has_feature("ISERDES.IN_USE") and site.has_feature("IDDR_OR_ISERDES.IN_USE"):
         process_iserdes(top, site, idelay_site)
         add_site = True
 
@@ -671,8 +647,7 @@ def process_oserdes(top, site):
 
     bel.parameters['DATA_WIDTH'] = data_width
 
-    bel.parameters['TRISTATE_WIDTH'] = "4" if site.has_feature(
-        "OSERDES.TRISTATE_WIDTH.W4") else "1"
+    bel.parameters['TRISTATE_WIDTH'] = "4" if site.has_feature("OSERDES.TRISTATE_WIDTH.W4") else "1"
     bel.parameters['SERDES_MODE'] = '"SLAVE"' if site.has_feature(
         "OSERES.SERDES_MODE.SLAVE") else '"MASTER"'
 

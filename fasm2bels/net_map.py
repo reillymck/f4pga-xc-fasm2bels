@@ -88,9 +88,8 @@ WHERE
 
         assert wire_found, (node, pin)
 
-        c.execute(
-            "SELECT pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?",
-            (wire_in_tile_pkey, phy_tile_pkey))
+        c.execute("SELECT pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?",
+                  (wire_in_tile_pkey, phy_tile_pkey))
         wire_pkey = c.fetchone()[0]
 
         yield Net(name=net, wire_pkey=wire_pkey, tile=tile_name, site_pin=pin)

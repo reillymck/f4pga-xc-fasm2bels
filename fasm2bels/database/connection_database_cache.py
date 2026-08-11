@@ -56,8 +56,7 @@ class DatabaseCache(object):
         # Load the database
         if self.progress:
             print(f"Loading database from '{self.file_name}'")
-            self.file_connection.backup(
-                self.memory_connection, pages=100, progress=self._progress)
+            self.file_connection.backup(self.memory_connection, pages=100, progress=self._progress)
 
             self.bar.finish()
             self.bar = None

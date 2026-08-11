@@ -107,16 +107,10 @@ def get_iob_site(db, grid, tile, site):
     assert ilogic_site is not None
     assert ologic_site is not None
 
-    return iob_site, iologic_tile, ilogic_site, ologic_site, gridinfo.pin_functions[
-        iob_site.name]
+    return iob_site, iologic_tile, ilogic_site, ologic_site, gridinfo.pin_functions[iob_site.name]
 
 
-def append_obuf_iostandard_params(top,
-                                  site,
-                                  bel,
-                                  possible_iostandards,
-                                  slew="SLOW",
-                                  in_term=None):
+def append_obuf_iostandard_params(top, site, bel, possible_iostandards, slew="SLOW", in_term=None):
     """
     Appends IOSTANDARD, DRIVE and SLEW parameters to the bel. The IOSTANDARD
     and DRIVE parameters have to be read from an EBLIF file. If parameters
@@ -128,10 +122,7 @@ def append_obuf_iostandard_params(top,
 
     # We don't. Use the default IOSTANDARD
     if iosettings is None:
-        iosettings = {
-            "IOSTANDARD": top.default_iostandard,
-            "DRIVE": top.default_drive
-        }
+        iosettings = {"IOSTANDARD": top.default_iostandard, "DRIVE": top.default_drive}
 
     # SSTL135/SSTL15 must have no DRIVE setting. If present, the DRIVE setting
     # gets removes, as it was set by DEFAULT in the EBLIF
@@ -145,8 +136,7 @@ def append_obuf_iostandard_params(top,
     is_valid = (iostandard, drive, slew) in possible_iostandards
     if not is_valid:
         eprint("IOSTANDARD+DRIVE+SLEW settings provided for {} do not match "
-               "their counterparts decoded from the fasm".format(
-                   site.site.name))
+               "their counterparts decoded from the fasm".format(site.site.name))
 
         eprint("Requested:")
         eprint(" IOSTANDARD={}, DRIVE={}".format(iostandard, drive))
@@ -155,9 +145,7 @@ def append_obuf_iostandard_params(top,
         eprint(" IOSTANDARD        | DRIVE  | SLEW |")
         eprint("-------------------|--------|------|")
         for i, d, s in possible_iostandards:
-            eprint(" {}| {}| {}|".format(
-                i.ljust(18),
-                str(d).ljust(7), s.ljust(5)))
+            eprint(" {}| {}| {}|".format(i.ljust(18), str(d).ljust(7), s.ljust(5)))
         eprint("")
 
         # Demote NSTD-1 to warning
@@ -199,10 +187,7 @@ def append_ibuf_iostandard_params(top, site):
 
     # We don't. Use the default IOSTANDARD
     if iosettings is None:
-        iosettings = {
-            "IOSTANDARD": top.default_iostandard,
-            "DRIVE": top.default_drive
-        }
+        iosettings = {"IOSTANDARD": top.default_iostandard, "DRIVE": top.default_drive}
 
     # SSTL135/SSTL15 must have no DRIVE setting. If present, the DRIVE setting
     # gets removes, as it was set by DEFAULT in the EBLIF
@@ -391,8 +376,7 @@ def process_single_ended_iob(top, iob):
             bel = Bel('IBUF')
 
         bel.set_bel('INBUF_EN')
-        bel.map_bel_pin_to_cell_pin(
-            bel_name=bel.bel, bel_pin='PAD', cell_pin='I')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel.bel, bel_pin='PAD', cell_pin='I')
 
         top_wire = top.add_top_in_port(tile_name, iob_site.name, 'IPAD')
         bel.connections['I'] = top_wire
@@ -442,13 +426,7 @@ def process_single_ended_iob(top, iob):
             bel_pin='OUT',
             site_pips=[('site_pip', 'IUSED', '0')])
 
-        site.add_sink(
-            bel,
-            'T',
-            'T',
-            'OUTBUF',
-            'TRI',
-            site_pips=[('site_pip', 'TUSED', '0')])
+        site.add_sink(bel, 'T', 'T', 'OUTBUF', 'TRI', site_pips=[('site_pip', 'TUSED', '0')])
 
         # Note this looks weird, but the BEL pin is I, and the site wire is
         # called O, so it is in fact correct.
@@ -485,8 +463,7 @@ def process_single_ended_iob(top, iob):
         # originally was an OBUF then the T will be routed to 1'b0.
         bel = Bel('OBUFT')
         bel.set_bel('OUTBUF')
-        bel.map_bel_pin_to_cell_pin(
-            bel_name=bel.bel, bel_pin='OUT', cell_pin='O')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel.bel, bel_pin='OUT', cell_pin='O')
 
         top_wire = top.add_top_out_port(tile_name, iob_site.name, 'OPAD')
         bel.connections['O'] = top_wire
@@ -501,13 +478,7 @@ def process_single_ended_iob(top, iob):
             bel_pin='IN',
             site_pips=[('site_pip', 'OUSED', '0')])
 
-        site.add_sink(
-            bel,
-            'T',
-            'T',
-            bel.bel,
-            'TRI',
-            site_pips=[('site_pip', 'TUSED', '0')])
+        site.add_sink(bel, 'T', 'T', bel.bel, 'TRI', site_pips=[('site_pip', 'TUSED', '0')])
 
         slew = "FAST" if site.has_feature_containing("SLEW.FAST") else "SLOW"
         append_obuf_iostandard_params(top, site, bel, iostd_out, slew, in_term)
@@ -542,8 +513,7 @@ def cleanup_single_ended_iob(top, site):
     bel = site.maybe_get_bel("IBUF")
     if bel:
         # Check if this is only PUDC
-        pin_functions = top.grid.gridinfo_at_tilename(
-            site.tile).pin_functions[site.site.name]
+        pin_functions = top.grid.gridinfo_at_tilename(site.tile).pin_functions[site.site.name]
         sinks = top.find_sinks_from_source(site, "I")
         if not sinks and 'PUDC' in pin_functions:
             top.remove_site(site)
@@ -595,8 +565,7 @@ def cleanup_single_ended_iob(top, site):
                     ioi_site = s
                     break
     else:
-        assert False, "No IOI site found for the IOB site '{}'".format(
-            site.site.name)
+        assert False, "No IOI site found for the IOB site '{}'".format(site.site.name)
 
     # Check whether we have pure inversion of the T signal
     if ioi_site.has_feature("OSERDES.DATA_RATE_TQ.BUF"):
@@ -666,10 +635,8 @@ def process_differential_iob(top, iob, in_diff, out_diff):
 
         if in_diff:
 
-            top_wire_n = top.add_top_inout_port(tile_name, iob_site_s.name,
-                                                'IOPAD_N')
-            top_wire_p = top.add_top_inout_port(tile_name, iob_site_m.name,
-                                                'IOPAD_P')
+            top_wire_n = top.add_top_inout_port(tile_name, iob_site_s.name, 'IOPAD_N')
+            top_wire_p = top.add_top_inout_port(tile_name, iob_site_m.name, 'IOPAD_P')
 
             # Options are:
             # IOBUFDS or IOBUFDS_INTERMDISABLE
@@ -696,11 +663,7 @@ def process_differential_iob(top, iob, in_diff, out_diff):
 
             # For IOBUFDS add the O pin
             site_m.add_source(
-                bel,
-                cell_pin='O',
-                source_site_pin='I',
-                bel_name='INBUF_EN',
-                bel_pin='OUT')
+                bel, cell_pin='O', source_site_pin='I', bel_name='INBUF_EN', bel_pin='OUT')
             site_m.add_sink(
                 bel,
                 cell_pin='DIFFI_IN',
@@ -731,10 +694,8 @@ def process_differential_iob(top, iob, in_diff, out_diff):
             obuf_prefix = 'OBUFTDS/'
         else:
 
-            top_wire_n = top.add_top_out_port(tile_name, iob_site_s.name,
-                                              'OPAD_N')
-            top_wire_p = top.add_top_out_port(tile_name, iob_site_m.name,
-                                              'OPAD_P')
+            top_wire_n = top.add_top_out_port(tile_name, iob_site_s.name, 'OPAD_N')
+            top_wire_p = top.add_top_out_port(tile_name, iob_site_m.name, 'OPAD_P')
 
             # Since we cannot distinguish between OBUFDS and OBUFTDS we add the
             # "T" one. If it is the OBUFDS then the T input will be forced to 0.
@@ -791,12 +752,7 @@ def process_differential_iob(top, iob, in_diff, out_diff):
                 ('site_pip', 'TUSED', '0'),
             ])
 
-        site_s.add_sink(
-            bel_s,
-            cell_pin='I',
-            sink_site_pin='O_IN',
-            bel_name='O_ININV',
-            bel_pin='IN')
+        site_s.add_sink(bel_s, cell_pin='I', sink_site_pin='O_IN', bel_name='O_ININV', bel_pin='IN')
         site_s.add_sink(
             bel_s,
             cell_pin='T',
@@ -823,8 +779,7 @@ def process_differential_iob(top, iob, in_diff, out_diff):
                            [m_tile_name, 'IOB_T_IN1', 'IOB_T_OUT0'])
 
         slew = "FAST" if site.has_feature_containing("SLEW.FAST") else "SLOW"
-        append_obuf_iostandard_params(top, site_m, bel, iostd_out, slew,
-                                      in_term)
+        append_obuf_iostandard_params(top, site_m, bel, iostd_out, slew, in_term)
 
         bel_s.set_parent_cell(bel)
         site_m.add_bel(bel, 'IOB33M')

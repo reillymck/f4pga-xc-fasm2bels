@@ -17,10 +17,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import re
-import json
-import os
-from .verilog_modeling import Bel, Site, make_inverter_path
+from .verilog_modeling import Bel, Site
 from .utils import add_bel_attributes, add_site_ports
 
 ZERO_VAL_PARAMS = {
@@ -57,14 +54,11 @@ def process_gtp_channel(conn, top, tile_name, features):
     site_name = "GTPE2_CHANNEL"
 
     # Filter only GTPE2_CHANNEL related features
-    gtp_channel_features = [
-        f for f in features if '{}.'.format(site_name) in f.feature
-    ]
+    gtp_channel_features = [f for f in features if '{}.'.format(site_name) in f.feature]
     if len(gtp_channel_features) == 0:
         return
 
-    site = get_gtp_channel_site(
-        top.db, top.grid, tile=tile_name, site_type=site_name)
+    site = get_gtp_channel_site(top.db, top.grid, tile=tile_name, site_type=site_name)
 
     # Create the site
     gtp_site = Site(gtp_channel_features, site)

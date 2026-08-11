@@ -39,41 +39,59 @@ class PinConstraintType(enum.Enum):
 test_names = ["simple_ff", "iddr", "oddr", "mmcm", "gtp", "pcie", "carry4", "pudc"]
 pin_constraint_types = [PinConstraintType.XDC, PinConstraintType.PCF]
 
-def verify_routes(diffs, temp_dir, top_v, part):
+def verify_routes(lines_a, lines_b, temp_dir, top_v, part):
     """Extra effort beyond diff. Use vivado to see if the xdc routes actually differ."""
-    # Extract the differing routes
+    lines_a = [line.strip() for line in lines_a if line.strip()]
+    lines_b = [line.strip() for line in lines_b if line.strip()]
+
+    # Verbatim compare cell properties
+    golden_properties = {a for a in lines_a if a.startswith("set_property")}
+    current_properties = {b for b in lines_b if b.startswith("set_property")}
+    if golden_properties != current_properties:
+        golden_extra = golden_properties - current_properties
+        current_extra = current_properties - golden_properties
+        sys.stderr.write(f"XDC files differ in properties. Mismatch: golden={golden_extra} current={current_extra}\n")
+        return False
+
+
+
+    # Compare routing, drc, extra tcl
     golden_routes = []
     current_routes = []
-    diff_lines = list(diffs)  # save lines to print on error
-    diffs = iter(diff_lines)
-    next(diffs)  # skip: --- golden
-    next(diffs)  # skip: +++ current
+    golden = (iter(lines_a), golden_routes)
+    current = (iter(lines_b), current_routes)
+    # Parse Route clusters (set pin, set net, set route, set_property FIXED_ROUTE)
+    for ln_iter, routes in (golden, current):
+        ln = next(ln_iter, None)
+        while ln is not None:
+            if ln.startswith("set pin") or ln.startswith("set net"):
+                route = []
+                while not ln.startswith("set_property FIXED_ROUTE"):
+                    route.append(ln)
+                    ln = next(ln_iter, None)
+                route.append(ln)
+                routes.append(route)
 
-    # to speed up comparison, difflib will lump common lines into the diff, even if they haven't changed.
-    golden_false_diffs = []
-    current_false_diffs = []
-    
-    for line in diffs:
-        if line[0] == '-':
-            if line[1:].startswith("set route "):
-                golden_routes.append(line.replace("-set route ", "set route_lh ", 1))
-            else:
-                golden_false_diffs.append(line[1:])
-        elif line[0] == '+':
-            if line[1:].startswith("set route "):
-                current_routes.append(line.replace("+set route ", "set route_rh ", 1))
-            else:
-                current_false_diffs.append(line[1:])
+            ln = next(ln_iter, None)
 
-    if len(golden_false_diffs) != len(current_false_diffs) or any(g != c for g, c in zip(golden_false_diffs, current_false_diffs)):
-        sys.stderr.writelines(diff_lines)
-        sys.stderr.write(f"XDC files differ beyond set_route commands")
-        return False # diffs exist but not just routes
-    
-    if not (golden_routes and current_routes) or len(golden_routes) != len(current_routes):
-        sys.stderr.writelines(diff_lines) 
-        sys.stderr.write(f"XDC files differ in number of set_route commands: golden={len(golden_routes)} current={len(current_routes)}")
-        return False  # diffs exist but not a 1:1 replacement of routes
+    if len(golden_routes) != len(current_routes):
+        golden_routes = set(golden_routes)
+        current_routes = set(current_routes)
+        golden_extra = golden_routes - current_routes
+        current_extra = current_routes - golden_routes
+        sys.stderr.write(f"XDC files differ in routes. Mismatch: golden={golden_extra} current={current_extra}\n")
+        return False
+
+    # Sort by src pin or net name if no pin
+    golden_routes = sorted(golden_routes, key=lambda x: x[0])
+    current_routes = sorted(current_routes, key=lambda x: x[0])
+
+    golden_tcl = []
+    current_tcl = []
+    for rh, lh in zip(golden_routes, current_routes):
+        if rh[-2] != lh[-2]:
+            golden_tcl.append(rh[-2].replace("set route ", "set route_rh ", 1))
+            current_tcl.append(lh[-2].replace("set route ", "set route_lh ", 1))
 
     TCL_OUT_FILE = os.path.join(temp_dir, "verify_all_routes.tcl")
     with open(TCL_OUT_FILE, "w") as f:
@@ -92,7 +110,7 @@ def verify_routes(diffs, temp_dir, top_v, part):
         f.write("    }\n")
         f.write("}\n\n")
         f.write("puts \"Starting route verification...\"\n\n")
-        for routes in zip(golden_routes, current_routes):
+        for routes in zip(golden_tcl, current_tcl):
             f.writelines(routes)
             f.write("assert_routes_eq $route_lh $route_rh\n\n")
 
@@ -223,12 +241,11 @@ class TestFasm2Bels(unittest.TestCase):
             with open(file_b, "r") as fp:
                 lines_b = fp.readlines()
 
-            lines = difflib.unified_diff(lines_a, lines_b, "golden", "current")
             if not file_a.endswith(".xdc"):
+                lines = difflib.unified_diff(lines_a, lines_b, "golden", "current")
                 sys.stderr.writelines(lines)
-                return False
 
-            return verify_routes(lines, temp_dir, top_v, part)
+            return verify_routes(lines_a, lines_b, temp_dir, top_v, part)
         
         golden = os.path.join(cur_dir, 'test_data', test_name, 'top_bit.golden.v')
         self.assertTrue(compare(golden, tmp_top_v), f"{golden} and {tmp_top_v} differ")

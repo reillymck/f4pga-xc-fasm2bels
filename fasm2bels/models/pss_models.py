@@ -78,11 +78,9 @@ def maybe_insert_ps7(top, db, db_root):
         if port["class"] != "normal":
             if port["class"] in ["mio"]:
                 if port["width"] == 1:
-                    bel.add_unconnected_port(
-                        name, width=None, direction=port["direction"])
+                    bel.add_unconnected_port(name, width=None, direction=port["direction"])
                 else:
-                    bel.add_unconnected_port(
-                        name, width=port["width"], direction=port["direction"])
+                    bel.add_unconnected_port(name, width=port["width"], direction=port["direction"])
 
             continue
 

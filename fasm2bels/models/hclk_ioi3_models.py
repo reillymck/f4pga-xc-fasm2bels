@@ -27,8 +27,7 @@ def process_idelayctrl(top, tile):
     tile_type = top.db.get_tile_type(gridinfo.tile_type)
 
     idelayctrl_sites = [
-        site for site in tile_type.get_instance_sites(gridinfo)
-        if site.type == 'IDELAYCTRL'
+        site for site in tile_type.get_instance_sites(gridinfo) if site.type == 'IDELAYCTRL'
     ]
     assert len(idelayctrl_sites) == 1, tile
 
@@ -45,7 +44,7 @@ def process_idelayctrl(top, tile):
 
 
 def process_bufr(top, tile, bufr, features):
-    return
+    "Process BUFR features into Site + Bel"
     set_features = set()
     for f in features:
         parts = f.feature.split('.')
@@ -113,8 +112,8 @@ def process_hclk_ioi3(conn, top, tile, features):
             iobank = top.find_iobank(tile.split('_')[-1])
 
             top.add_extra_tcl_line(
-                'set_property INTERNAL_VREF 0.{VREF} [get_iobanks {iobank}]'.
-                format(VREF=value, iobank=iobank))
+                'set_property INTERNAL_VREF 0.{VREF} [get_iobanks {iobank}]'.format(
+                    VREF=value, iobank=iobank))
 
     for bufr, bufr_features in bufrs.items():
         process_bufr(top, tile, bufr, bufr_features)

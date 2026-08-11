@@ -18,9 +18,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import re
-import json
-import os
-from .verilog_modeling import Bel, Site, make_inverter_path
+from .verilog_modeling import Bel, Site
 from .utils import add_bel_attributes, add_site_ports
 
 
@@ -74,16 +72,13 @@ def process_gtp_common(conn, top, tile_name, features):
     site_name = "GTPE2_COMMON"
 
     # Filter only GTPE2_COMMON related features
-    gtp_common_features = [
-        f for f in features if '{}.'.format(site_name) in f.feature
-    ]
+    gtp_common_features = [f for f in features if '{}.'.format(site_name) in f.feature]
     if len(gtp_common_features) == 0:
         return
 
     # Create the site
-    gtp_site = Site(
-        gtp_common_features,
-        get_gtp_common_site(top.db, top.grid, tile=tile_name, site=site_name))
+    gtp_site = Site(gtp_common_features,
+                    get_gtp_common_site(top.db, top.grid, tile=tile_name, site=site_name))
 
     # Create the GTPE2_COMMON bel and add its ports
     gtp = Bel(site_name)
@@ -125,8 +120,7 @@ def process_gtp_common(conn, top, tile_name, features):
         if len(ibufds_features) == 0:
             continue
 
-        site = get_ibufds_site(
-            top.db, top.grid, tile=tile_name, generic_site=generic_site)
+        site = get_ibufds_site(top.db, top.grid, tile=tile_name, generic_site=generic_site)
         ibufds_site = Site(ibufds_features, site)
 
         # Create the IBUFDS_GTE2 bel and add its ports

@@ -21,6 +21,7 @@ from .verilog_modeling import Site, Bel
 
 # =============================================================================
 
+
 def insert_usr_access(top, db):
     """
     Inserts the USR_ACCESS site into the design if it exists on the part.
@@ -48,9 +49,10 @@ def insert_usr_access(top, db):
 
     for i in range(32):
         usr_site.add_source(usr_bel, f"DATA[{i}]", f"DATA{i}", usr_bel.bel, f"DATA{i}")
-    usr_site.add_bel(usr_bel)
+    usr_site.add_bel(usr_bel, usr_bel.name)
     usr_site.set_post_route_cleanup_function(cleanup_usr_access)
     top.add_site(usr_site)
+
 
 def cleanup_usr_access(top, site):
     """
@@ -60,9 +62,9 @@ def cleanup_usr_access(top, site):
     if usr_bel is None:
         return
 
-    if any(s for source in site.sources 
-           for s in top.find_sinks_from_source(site, source) 
-           if s not in (0, 1)):
+    if any(
+            s for source in site.sources for s in top.find_sinks_from_source(site, source)
+            if s not in (0, 1)):
         return
-    
+
     top.remove_site(site)

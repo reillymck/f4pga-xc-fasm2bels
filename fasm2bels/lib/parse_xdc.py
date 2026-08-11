@@ -21,8 +21,7 @@ from collections import namedtuple
 import re
 """ Used to parse XDC files for pin constraints """
 
-XdcIoConstraint = namedtuple("XdcIoConstraint",
-                             "net pad line_str line_num params")
+XdcIoConstraint = namedtuple("XdcIoConstraint", "net pad line_str line_num params")
 
 
 def to_int_float_or_string(s):
@@ -73,8 +72,7 @@ def parse_simple_xdc(fp):
     port_to_results = {}
 
     for line_number, line in enumerate(fp):
-        m = re.match(r"^\s*set_property\s+(.*)\[\s*get_ports\s+(.*)\]", line,
-                     re.I)
+        m = re.match(r"^\s*set_property\s+(.*)\[\s*get_ports\s+(.*)\]", line, re.I)
         if not m:
             continue
         properties = m.group(1).strip()

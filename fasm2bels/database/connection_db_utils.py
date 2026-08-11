@@ -17,148 +17,166 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from array import array
 import functools
 import sqlite3
 
-_conn : sqlite3.Connection = None
-_c : sqlite3.Cursor = None
+_conn: sqlite3.Connection = None
+_c: sqlite3.Cursor = None
+
 
 def init_utils(conn: sqlite3.Connection):
-    global _conn, _c
+    global _conn, _c, get_wire
     _conn = conn
     _c = conn.cursor()
 
-"""
-get_tile_type_pkey - avg: 98.94% hits: hits=6912659, misses=74136
-get_wire_in_tile_pkey - avg: 1.00 hits: 5832213 misses: 1719
-get_wire - avg: 0.04 hits: 321977 misses: 7683133
-maybe_get_wire - avg: 0.17 hits: 1152863 misses: 5833932
-get_node_pkey (No max size)- avg: 0.56 hits: 9387256 misses: 7418729 
-get_node_pkey (max 131072) - avg: 0.39, hits=6582809, misses=10223176
 
-GWC res: perc = 20.39% CacheInfo(hits=617252, misses=2409633, maxsize=None, currsize=2409633)
-get_wire_in_tile_pkey hit %: 99.94%. info: CacheInfo(hits=6987949, misses=4417, maxsize=None, currsize=4417)
-get_tile_type_pkey hit %: 98.94%. info: CacheInfo(hits=6912659, misses=74136, maxsize=None, currsize=74136)
-get_wire_cached hit %: 82.95%. info: CacheInfo(hits=293694, misses=60353, maxsize=None, currsize=60353)
-"""
+class WireNodePair(tuple):
+    """
+    Represent (wire, node), but only hash and compare by wire.
+    Cannot compare to itself, or another tuple, only to a wire (int).
+    """
+    __slots__ = ()
 
-@functools.lru_cache(maxsize=None)
+    def __hash__(self):
+        return self[0]
+
+    def __eq__(self, other):
+        return self[0] == other
+
+
+@functools.lru_cache(maxsize=None)  # hit rate: 97.93% - hits=3498991, misses=74136
 def get_tile_type_pkey(tile):
-    _c.execute('SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?',
-                    (tile, ))
+    _c.execute('SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?', (tile, ))
     return _c.fetchone()
 
 
-@functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=None)  # hit rate: 99.98% - hits=6983813, misses=1719
 def get_wire_in_tile_pkey(tile_type_pkey, wire_name):
-    _c.execute(
-        'SELECT pkey FROM wire_in_tile WHERE name = ? AND phy_tile_type_pkey = ?',
-        (wire_name, tile_type_pkey))
+    sql = "SELECT pkey FROM wire_in_tile WHERE name = ? AND phy_tile_type_pkey = ?"
+    _c.execute(sql, (wire_name, tile_type_pkey))
     result = _c.fetchone()
     return result[0] if result is not None else None
 
 
-# @functools.lru_cache(maxsize=None)
-def get_wire(phy_tile_pkey, wire_in_tile_pkey):
-    _c.execute(
-        "SELECT pkey, node_pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?;",
-        (
-            wire_in_tile_pkey,
-            phy_tile_pkey,
-        ))
-    return _c.fetchone()
+@functools.lru_cache(maxsize=None)
+def get_tile_wires(phy_tile_pkey):
+    """Returns (base, pkeys, nodes). Index with wire_in_tile_pkey - base."""
+    sql_select = "SELECT wire_in_tile_pkey, pkey, node_pkey FROM wire WHERE phy_tile_pkey = ? "
+    sql_order = "ORDER BY wire_in_tile_pkey"
+    _c.execute(sql_select + sql_order, (phy_tile_pkey, ))
+    rows = _c.fetchall()
+    base = rows[0][0]
+    pkeys = array('i', (r[1] for r in rows))
+    nodes = array('i', (r[2] for r in rows))
+    return base, pkeys, nodes
 
-@functools.lru_cache(maxsize=131072)
-def get_wire_cached(phy_tile_pkey, wire_in_tile_pkey):
-    _c.execute(
-        "SELECT pkey, node_pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?;",
-        (
-            wire_in_tile_pkey,
-            phy_tile_pkey,
-        ))
-    return _c.fetchone()
 
-# @functools.lru_cache(maxsize=None)
-def maybe_get_wire(tile, wire):
+@functools.lru_cache(maxsize=1)
+def get_named_tile_wires(tile_name):
+    """
+    Returns a dictionary mapping wire_name -> (wire.pkey, wire.node_pkey) 
+    for all wires in the specified tile.
+
+    This gets called by verilog_modeling.Site.integrate_site(). But, the main
+    f2b routine pre-sorts features by tile, and then handles all sites in a tile
+    at once. Hence the cache size of 1 to avoid refactoring nested function
+    calls to manually cache/pass this result to the sites.
+    """
+    _c.execute(
+        """
+        SELECT
+            wit.name,
+            w.pkey,
+            w.node_pkey
+        FROM
+            phy_tile pt
+        JOIN
+            wire w ON w.phy_tile_pkey = pt.pkey
+        JOIN
+            wire_in_tile wit ON wit.pkey = w.wire_in_tile_pkey
+        WHERE
+            pt.name = ?;
+        """, (tile_name, ))
+
+    return {row[0]: WireNodePair((row[1], row[2])) for row in _c.fetchall()}
+
+
+def maybe_get_pip_wires(tile, src_wire, sink_wire):
     phy_tile_pkey, tile_type_pkey = get_tile_type_pkey(tile)
 
-    wire_in_tile_pkey = get_wire_in_tile_pkey(tile_type_pkey, wire)
-    if wire_in_tile_pkey is None:
+    sink_wire_in_tile_pkey = get_wire_in_tile_pkey(tile_type_pkey, sink_wire)
+    if sink_wire_in_tile_pkey is None:
         return None
 
-    res = get_wire(phy_tile_pkey, wire_in_tile_pkey)
-    return res[0] if res is not None else None
+    src_wire_in_tile_pkey = get_wire_in_tile_pkey(tile_type_pkey, src_wire)
+    if src_wire_in_tile_pkey is None:
+        return None
+
+    base, pkeys, _ = get_tile_wires(phy_tile_pkey)
+
+    return (pkeys[sink_wire_in_tile_pkey - base], pkeys[src_wire_in_tile_pkey - base])
 
 
-# @functools.lru_cache(maxsize=None)
 def get_node_pkey(wire_pkey):
+    "Always called with a valid wire_pkey"
     _c.execute("SELECT node_pkey FROM wire WHERE pkey = ?", (wire_pkey, ))
     return _c.fetchone()[0]
 
 
 def get_wires_in_node(node_pkey):
-    _c.execute("SELECT pkey FROM wire WHERE node_pkey = ?", (node_pkey, ))
-    return _c.fetchall()
-
-
-def get_wire_rows_in_node(node_pkey, fields="*"):
-    _c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ?", (node_pkey, ))
-    return _c.fetchall()
-
-
-def get_filtered_wire_rows_in_node(node_pkey, exclude_wire_pkey, fields="*"):
-    _c.execute(f"SELECT {fields} FROM wire WHERE node_pkey = ? AND pkey != ?", (node_pkey, exclude_wire_pkey))
+    sql = "SELECT pkey, phy_tile_pkey, wire_in_tile_pkey FROM wire WHERE node_pkey = ?"
+    _c.execute(sql, (node_pkey, ))
     return _c.fetchall()
 
 
 def get_tile_type(tile_name):
-    _c.execute(
-        """
-SELECT name FROM tile_type WHERE pkey = (
-    SELECT tile_type_pkey FROM phy_tile WHERE name = ?);""", (tile_name, ))
-
+    sel_namne = "SELECT name FROM tile_type WHERE pkey = "
+    sel_tile_type_pkey = "(SELECT tile_type_pkey FROM phy_tile WHERE name = ?)"
+    _c.execute(sel_namne + sel_tile_type_pkey, (tile_name, ))
     return _c.fetchone()[0]
 
 
-def get_wire_pkey(tile_name, wire):
+def get_wire_node_pkeys(tile_name, wire):
+    "Get wire pkey and node pkey for the given tile and wire name."
     _c.execute(
         """
-WITH selected_tile(phy_tile_pkey, tile_type_pkey) AS (
-  SELECT
-    pkey,
-    tile_type_pkey
-  FROM
-    phy_tile
-  WHERE
-    name = ?
-)
-SELECT
-  wire.pkey
-FROM
-  wire
-WHERE
-  wire.phy_tile_pkey = (
-    SELECT
-      selected_tile.phy_tile_pkey
-    FROM
-      selected_tile
-  )
-  AND wire.wire_in_tile_pkey = (
-    SELECT
-      wire_in_tile.pkey
-    FROM
-      wire_in_tile
-    WHERE
-      wire_in_tile.name = ?
-      AND wire_in_tile.phy_tile_type_pkey = (
+        WITH selected_tile(phy_tile_pkey, tile_type_pkey) AS (
         SELECT
-          tile_type_pkey
+            pkey,
+            tile_type_pkey
         FROM
-          selected_tile
-      )
-  );
-""", (tile_name, wire))
+            phy_tile
+        WHERE
+            name = ?
+        )
+        SELECT
+        wire.pkey, wire.node_pkey
+        FROM
+        wire
+        WHERE
+        wire.phy_tile_pkey = (
+            SELECT
+            selected_tile.phy_tile_pkey
+            FROM
+            selected_tile
+        )
+        AND wire.wire_in_tile_pkey = (
+            SELECT
+            wire_in_tile.pkey
+            FROM
+            wire_in_tile
+            WHERE
+            wire_in_tile.name = ?
+            AND wire_in_tile.phy_tile_type_pkey = (
+                SELECT
+                tile_type_pkey
+                FROM
+                selected_tile
+            )
+        );
+        """, (tile_name, wire))
 
     results = _c.fetchone()
     assert results is not None, (tile_name, wire)
-    return results[0]
+    return WireNodePair(results)

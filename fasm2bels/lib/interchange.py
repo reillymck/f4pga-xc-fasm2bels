@@ -47,14 +47,12 @@ class PhysicalBelPinWithDirection(PhysicalBelPin):
         return []
 
     def is_root(self):
-        return self.direction in [Direction.Output, Direction.Inout
-                                  ] and not self.site_source
+        return self.direction in [Direction.Output, Direction.Inout] and not self.site_source
 
 
 class PhysicalPipForStitching(PhysicalPip):
     def nodes(self, cursor, site_type_pins):
-        cursor.execute("""SELECT pkey FROM phy_tile WHERE name = ?;""",
-                       (self.tile, ))
+        cursor.execute("""SELECT pkey FROM phy_tile WHERE name = ?;""", (self.tile, ))
         (phy_tile_pkey, ) = cursor.fetchone()
 
         cursor.execute(
@@ -177,8 +175,7 @@ def convert_tuple_to_object(site, tup):
         assert False, tup
 
 
-def add_site_routing_children(site, parent_obj, parent_key, site_routing,
-                              inverted_root):
+def add_site_routing_children(site, parent_obj, parent_key, site_routing, inverted_root):
     """ Convert site_routing map into Physical* python objects.
 
     site (Site) - Site object that contains site routing.
@@ -203,20 +200,14 @@ def add_site_routing_children(site, parent_obj, parent_key, site_routing,
                         # Continue to descend, but no more inverted root.
                         # There should be no double site inverters (hopefully?)
                         add_site_routing_children(
-                            site,
-                            obj,
-                            child2,
-                            site_routing,
-                            inverted_root=None)
+                            site, obj, child2, site_routing, inverted_root=None)
                 else:
-                    add_site_routing_children(site, parent_obj, child,
-                                              site_routing, inverted_root)
+                    add_site_routing_children(site, parent_obj, child, site_routing, inverted_root)
             else:
                 obj = convert_tuple_to_object(site, child)
                 parent_obj.branches.append(obj)
 
-                add_site_routing_children(site, obj, child, site_routing,
-                                          inverted_root)
+                add_site_routing_children(site, obj, child, site_routing, inverted_root)
 
 
 def create_site_routing(site, net_roots, site_routing, constant_nets):
@@ -374,8 +365,7 @@ def duplicate_check(sources, stubs):
     return len(objs)
 
 
-def attach_candidates(node_cache, id_to_idx, stitched_stubs, objs_to_attach,
-                      route_branch, visited):
+def attach_candidates(node_cache, id_to_idx, stitched_stubs, objs_to_attach, route_branch, visited):
     """ Attach children of branches in the routing tree route_branch.
 
     node_cache : NodeCache
@@ -522,8 +512,7 @@ def stitch_stubs(stubs, cursor, site_type_pins):
         # Starting from the parents of the current tree, add stubs the
         # descend from this set, and create a new set of parents from those
         # stubs.
-        newly_stitched_stubs = attach_from_parents(node_cache, id_to_idx,
-                                                   parents, visited)
+        newly_stitched_stubs = attach_from_parents(node_cache, id_to_idx, parents, visited)
 
         # Mark the newly stitched stubs to be removed.
         stitched_stubs |= newly_stitched_stubs
@@ -559,8 +548,7 @@ def create_top_level_ports(top_cell, top, port_list, direction):
             top_cell.add_net(wire)
             top_cell.connect_net_to_cell_port(wire, wire)
         else:
-            top_cell.add_bus_port(
-                wire, direction, start=width, end=0, property_map=prop)
+            top_cell.add_bus_port(wire, direction, start=width, end=0, property_map=prop)
             for idx in range(width + 1):
                 net_name = '{}[{}]'.format(wire, idx)
                 top_cell.add_net(net_name)
@@ -597,13 +585,11 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
 
     top_cell.add_cell_instance(name='VCC', cell_name="VCC")
     top_cell.add_net(constant_nets[1])
-    top_cell.connect_net_to_instance(
-        net_name=constant_nets[1], instance_name='VCC', port="P")
+    top_cell.connect_net_to_instance(net_name=constant_nets[1], instance_name='VCC', port="P")
 
     top_cell.add_cell_instance(name='GND', cell_name="GND")
     top_cell.add_net(constant_nets[0])
-    top_cell.connect_net_to_instance(
-        net_name=constant_nets[0], instance_name='GND', port="G")
+    top_cell.connect_net_to_instance(net_name=constant_nets[0], instance_name='GND', port="G")
 
     # Parse top level port names, and convert to bussed ports as needed.
     create_top_level_ports(top_cell, top, top.root_in, Direction.Input)
@@ -624,8 +610,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
             bel.make_net_map(top=top, net_map=top.wire_name_net_map)
 
     for sink_wire, source_wire in top.wire_assigns.yield_wires():
-        net_name = flatten_wires(source_wire, top.wire_assigns,
-                                 top.wire_name_net_map)
+        net_name = flatten_wires(source_wire, top.wire_assigns, top.wire_name_net_map)
         if sink_wire in top.wire_name_net_map:
             assert top.wire_name_net_map[sink_wire] == net_name
         else:
@@ -686,8 +671,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
 
                 if port in ports:
                     port_dir, port_width = ports[port]
-                    assert port_dir == direction, (port, direction, port_dir,
-                                                   port_width)
+                    assert port_dir == direction, (port, direction, port_dir, port_width)
                     if width is not None:
                         assert port_width <= width
 
@@ -742,8 +726,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
         name=top.name,
         property_map={},
         top_instance_name=top.name,
-        top_instance=CellInstance(
-            cell_name=top.name, view='netlist', property_map={}),
+        top_instance=CellInstance(cell_name=top.name, view='netlist', property_map={}),
         libraries=libraries,
     ).convert_to_capnp(interchange)
     write_capnp_file(logical_netlist, f_logical)
@@ -759,8 +742,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
         physical_netlist.add_site_instance(site.site.name, site.site_type())
 
         for bel in site.bels:
-            if bel.site is None or (bel.bel is None
-                                    and len(bel.physical_bels) == 0):
+            if bel.site is None or (bel.bel is None and len(bel.physical_bels) == 0):
                 continue
 
             cell_instance = unescape_verilog_name(bel.get_cell(top))
@@ -783,8 +765,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
                     bel=bel.bel,
                 )
 
-                for (bel_name,
-                     bel_pin), cell_pin in bel.bel_pins_to_cell_pins.items():
+                for (bel_name, bel_pin), cell_pin in bel.bel_pins_to_cell_pins.items():
                     placement.add_bel_pin_to_cell_pin(
                         bel_pin=bel_pin,
                         cell_pin=cell_pin,
@@ -806,8 +787,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
                         bel=phys_bel.bel,
                     )
 
-                    for (bel_name, bel_pin
-                         ), cell_pin in phys_bel.bel_pins_to_cell_pins.items():
+                    for (bel_name, bel_pin), cell_pin in phys_bel.bel_pins_to_cell_pins.items():
                         placement.add_bel_pin_to_cell_pin(
                             bel_pin=bel_pin,
                             cell_pin=cell_pin,
@@ -840,16 +820,14 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
             net_stubs[net_name].extend(new_nets[net_name])
 
     # Convert top level routing nets to pip lists and to relevant nets
-    for net_name, pips in top.output_interchange_nets(
-            constant_nets=constant_nets):
+    for net_name, pips in top.output_interchange_nets(constant_nets=constant_nets):
         if net_name not in net_stubs:
             net_stubs[net_name] = []
 
         for tile, wire0, wire1 in pips:
             # TODO: Better handling of bipips?
             net_stubs[net_name].append(
-                PhysicalPipForStitching(
-                    tile=tile, wire0=wire0, wire1=wire1, forward=False))
+                PhysicalPipForStitching(tile=tile, wire0=wire0, wire1=wire1, forward=False))
 
     net_to_type = {}
     for val, net_name in constant_nets.items():
@@ -863,8 +841,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
     for net_name in net_stubs:
         sources = []
         stubs = net_stubs[net_name]
-        sources, stubs = stitch_stubs(net_stubs[net_name], cursor,
-                                      site_type_pins)
+        sources, stubs = stitch_stubs(net_stubs[net_name], cursor, site_type_pins)
 
         physical_netlist.add_physical_net(
             net_name=sub_cell_nets.get(net_name, net_name),

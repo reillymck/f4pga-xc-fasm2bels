@@ -147,10 +147,7 @@ class IoPlace(object):
 
     def output_io_place(self, f):
         max_name_length = max(len(c.name) for c in self.constraints.values())
-        print(
-            HEADER_TEMPLATE.format(
-                name="Block Name", nl=max_name_length, s=""),
-            file=f)
+        print(HEADER_TEMPLATE.format(name="Block Name", nl=max_name_length, s=""), file=f)
 
         constrained_blocks = {}
 
@@ -167,9 +164,7 @@ class IoPlace(object):
                    existing.y != constraint.y or\
                    existing.z != constraint.z:
 
-                    print(
-                        "Error: block '{}' has multiple conflicting constraints!"
-                        .format(name))
+                    print("Error: block '{}' has multiple conflicting constraints!".format(name))
                     print("", constrained_blocks[name])
                     print("", constraint)
                     exit(-1)

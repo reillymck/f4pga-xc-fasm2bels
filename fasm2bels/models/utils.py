@@ -177,8 +177,7 @@ def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
     taken from the corresponding cells data definition from the database.
     """
 
-    attrs_file = os.path.join(db_root, "cells_data",
-                              "{}_attrs.json".format(site_name))
+    attrs_file = os.path.join(db_root, "cells_data", "{}_attrs.json".format(site_name))
     with open(attrs_file, "r") as attrs_file:
         attrs = json.load(attrs_file)
 
@@ -194,8 +193,7 @@ def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
             value = attr_info["values"][encoding_idx]
         elif attr_type == "BIN":
             value = site_obj.decode_multi_bit_feature(feature=attr)
-            value = "{digits}'b{value:0{digits}b}".format(
-                digits=attr_digits, value=value)
+            value = "{digits}'b{value:0{digits}b}".format(digits=attr_digits, value=value)
         elif attr_type == "BOOL":
             value = '"TRUE"' if site_obj.has_feature(attr) else '"FALSE"'
         elif attr_type == "STR":
@@ -215,8 +213,7 @@ def add_site_ports(db_root, site_name, site_obj, bel_obj, filter_ports=[]):
     taken from the corresponding cells data definition from the database.
     """
 
-    ports_file = os.path.join(db_root, "cells_data",
-                              "{}_ports.json".format(site_name))
+    ports_file = os.path.join(db_root, "cells_data", "{}_ports.json".format(site_name))
 
     with open(ports_file, "r") as ports_file:
         ports = json.load(ports_file)
@@ -237,9 +234,15 @@ def add_site_ports(db_root, site_name, site_obj, bel_obj, filter_ports=[]):
                 wire_name = port
 
             if direction == "input" or direction == "clock":
-                site_obj.add_sink(bel_obj, port_name, wire_name, bel_obj.bel,
-                                  wire_name)
+                site_obj.add_sink(bel_obj, port_name, wire_name, bel_obj.bel, wire_name)
             else:
                 assert direction == "output", direction
-                site_obj.add_source(bel_obj, port_name, wire_name, bel_obj.bel,
-                                    wire_name)
+                site_obj.add_source(bel_obj, port_name, wire_name, bel_obj.bel, wire_name)
+
+
+def make_inverter_path(wire, inverted):
+    """ Create site pip path through an inverter. """
+    inv = f'{wire}INV'
+    if inverted:
+        return [('site_pip', inv, f'{wire}_B'), ('inverter', inv)]
+    return [('site_pip', inv, wire)]

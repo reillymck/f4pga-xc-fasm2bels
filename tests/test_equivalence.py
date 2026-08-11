@@ -20,7 +20,6 @@
 import unittest
 from parameterized import parameterized
 import os
-from os.path import exists
 import sys
 import tempfile
 import itertools

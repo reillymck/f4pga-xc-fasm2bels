@@ -18,10 +18,63 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import fasm
-import math
-from .verilog_modeling import Bel, Site, make_inverter_path
+from .verilog_modeling import Bel, Site
+from .utils import make_inverter_path
 
 # =============================================================================
+
+
+def check_cascaded_inputs_usage(top, site, dsp_bel):
+    "TODO: Should these dsp_in_use checks be chained together??"
+    if dsp_bel.parameters["A_INPUT"] == '"CASCADE"':
+        dsp_in_use = True
+
+    if dsp_bel.parameters["B_INPUT"] == '"CASCADE"':
+        dsp_in_use = True
+
+    # Refer table 2-9 in ug479_7Series_DSP48E1 manual
+
+    zmux_pcin_opmode = [1, 0, 0]
+
+    dsp_in_use = all(
+        top.find_source_from_sink(site, f"OPMODE[{i+4}]") ^ int(
+            dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == zmux_pcin_opmode[i]
+        for i in range(3))
+
+    shift_pcin_opmode = [1, 0, 1]
+
+    dsp_in_use = all(
+        top.find_source_from_sink(site, f"OPMODE[{i+4}]") ^ int(
+            dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == shift_pcin_opmode[i]
+        for i in range(3))
+
+    # Refer table 2-11 in ug479_7Series_DSP48E1 manual
+    carryinsel_round_pcin_inf = [1, 0, 0]
+
+    dsp_in_use = all(
+        top.find_source_from_sink(site, f"CARRYINSEL[{i}]") == carryinsel_round_pcin_inf[i]
+        for i in range(3))
+
+    carryinsel_round_pcin_zero = [1, 1, 0]
+
+    dsp_in_use = all(
+        top.find_source_from_sink(site, f"CARRYINSEL[{i}]") == carryinsel_round_pcin_zero[i]
+        for i in range(3))
+
+    carryinsel_parallel_op = [0, 1, 0]
+
+    dsp_in_use = all(
+        top.find_source_from_sink(site, f"CARRYINSEL[{i}]") == carryinsel_parallel_op[i]
+        for i in range(3))
+
+    # Refer table 2-9 in ug479_7Series_DSP48E1 manual
+
+    macc_opmode = [0, 0, 0, 1, 0, 0, 1]
+
+    dsp_in_use = all(
+        top.find_source_from_sink(site, f"OPMODE[{i}]") ^ int(
+            dsp_bel.parameters["IS_OPMODE_INVERTED"][-7 + i]) == macc_opmode[i] for i in range(7))
+    return dsp_in_use
 
 
 def cleanup_dsp(top, site):
@@ -30,118 +83,62 @@ def cleanup_dsp(top, site):
     - Check if any of the output pins (including the cascaded outputs) are in use. If not, remove the DSP48E1 site.
     """
 
-    def check_cascaded_inputs_usage(dsp_in_use):
-
-        if dsp_bel.parameters["A_INPUT"] == '"CASCADE"':
-            dsp_in_use = True
-
-        if dsp_bel.parameters["B_INPUT"] == '"CASCADE"':
-            dsp_in_use = True
-
-        # Refer table 2-9 in ug479_7Series_DSP48E1 manual
-
-        zmux_pcin_opmode = [1, 0, 0]
-
-        dsp_in_use = all(
-            top.find_source_from_sink(site, f"OPMODE[{i+4}]") ^ int(
-                dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) ==
-            zmux_pcin_opmode[i] for i in range(3))
-
-        shift_pcin_opmode = [1, 0, 1]
-
-        dsp_in_use = all(
-            top.find_source_from_sink(site, f"OPMODE[{i+4}]") ^ int(
-                dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) ==
-            shift_pcin_opmode[i] for i in range(3))
-
-        # Refer table 2-11 in ug479_7Series_DSP48E1 manual
-        carryinsel_round_pcin_inf = [1, 0, 0]
-
-        dsp_in_use = all(
-            top.find_source_from_sink(site, f"CARRYINSEL[{i}]") ==
-            carryinsel_round_pcin_inf[i] for i in range(3))
-
-        carryinsel_round_pcin_zero = [1, 1, 0]
-
-        dsp_in_use = all(
-            top.find_source_from_sink(site, f"CARRYINSEL[{i}]") ==
-            carryinsel_round_pcin_zero[i] for i in range(3))
-
-        carryinsel_parallel_op = [0, 1, 0]
-
-        dsp_in_use = all(
-            top.find_source_from_sink(site, f"CARRYINSEL[{i}]") ==
-            carryinsel_parallel_op[i] for i in range(3))
-
-        # Refer table 2-9 in ug479_7Series_DSP48E1 manual
-
-        macc_opmode = [0, 0, 0, 1, 0, 0, 1]
-
-        dsp_in_use = all(
-            top.find_source_from_sink(site, f"OPMODE[{i}]") ^ int(
-                dsp_bel.parameters["IS_OPMODE_INVERTED"][-7 + i]) ==
-            macc_opmode[i] for i in range(7))
-
     dsp48e1 = site.maybe_get_bel("DSP48E1")
-    if dsp48e1 is not None:
+    if dsp48e1 is None:
+        return
 
-        dsp_in_use = False
+    dsp_in_use = False
 
-        for output in ("OVERFLOW", "PATTERNBDETECT", "PATTERNDETECT",
-                       "UNDERFLOW"):
-            if top.wire_assigns.find_sinks_from_source(output) is not None:
+    for output in ("OVERFLOW", "PATTERNBDETECT", "PATTERNDETECT", "UNDERFLOW"):
+        if top.wire_assigns.find_sinks_from_source(output) is not None:
+            dsp_in_use = True
+            break
+
+    outputs = [
+        ("P", 48),
+        ("CARRYOUT", 4),
+    ]
+
+    for output, width in outputs:
+        for idx in range(width):
+            if (top.wire_assigns.find_sinks_from_source("{}[{}]".format(output, idx)) is not None):
                 dsp_in_use = True
                 break
 
-        outputs = [
-            ("P", 48),
-            ("CARRYOUT", 4),
-        ]
+        if dsp_in_use:
+            break
 
-        for output, width in outputs:
-            for idx in range(width):
-                if (top.wire_assigns.find_sinks_from_source("{}[{}]".format(
-                        output, idx)) is not None):
-                    dsp_in_use = True
-                    break
+    # Check if cascaded outputs are used by checking if adjacent sites are using the cascaded inputs.
+    # If this site's Y-coordinate is even, check the adjacent site in the same tile. If not, check the adjacent site in the neighbouring tile.
+    if site.site.y % 2 == 0:
+        for site_obj in top.sites:
+            if site_obj.tile == site.tile and site_obj.site.y == site.site.y + 1:
+                dsp_bel = site_obj.maybe_get_bel("DSP48E1")
+                if dsp_bel is not None:
+                    dsp_in_use = check_cascaded_inputs_usage(top, site, dsp_bel)
 
-            if dsp_in_use:
+                break
+    else:
+        for site_obj in top.sites:
+            next_tile = site.tile
+            if site.tile[-2].isnumeric():
+                cur_Y = int(site.tile[-2:-1])
+            else:
+                cur_Y = int(site.tile[-1])
+            next_Y = str(cur_Y + 5)
+            next_tile = next_tile[:next_tile.find("Y") + 1] + next_Y
+            if site_obj.tile == next_tile and site_obj.site.y == site.site.y + 1:
+                dsp_bel = site_obj.maybe_get_bel("DSP48E1")
+                if dsp_bel is not None:
+                    dsp_in_use = check_cascaded_inputs_usage(top, site, dsp_bel)
+
                 break
 
-        # Check if cascaded outputs are used by checking if adjacent sites are using the cascaded inputs.
-        # If this site's Y-coordinate is even, check the adjacent site in the same tile. If not, check the adjacent site in the neighbouring tile.
-        if site.site.y % 2 == 0:
-            for site_obj in top.sites:
-                if site_obj.tile == site.tile and site_obj.site.y == site.site.y + 1:
-                    dsp_bel = site_obj.maybe_get_bel("DSP48E1")
-                    if dsp_bel is not None:
-                        check_cascaded_inputs_usage(dsp_in_use)
-
-                    break
-        else:
-            for site_obj in top.sites:
-                next_tile = site.tile
-                if site.tile[-2].isnumeric():
-                    cur_Y = int(site.tile[-2:-1])
-                else:
-                    cur_Y = int(site.tile[-1])
-                next_Y = str(cur_Y + 5)
-                next_tile = next_tile[:next_tile.find("Y") + 1] + next_Y
-                if site_obj.tile == next_tile and site_obj.site.y == site.site.y + 1:
-                    dsp_bel = site_obj.maybe_get_bel("DSP48E1")
-                    if dsp_bel is not None:
-                        check_cascaded_inputs_usage(dsp_in_use)
-
-                    break
-
-        if not dsp_in_use:
-            top.remove_site(site)
+    if not dsp_in_use:
+        top.remove_site(site)
 
 
-def binary_value_from_multi_bit_feature(features,
-                                        target_feature,
-                                        width,
-                                        invert=False):
+def binary_value_from_multi_bit_feature(features, target_feature, width, invert=False):
     value = 0
     for f in features:
         if f.feature.startswith(target_feature):
@@ -225,8 +222,7 @@ def process_dsp48e1_site(top, features, set_features):
             sink_site_type_pin=input_wire,
         )
 
-    for output_wire in ("OVERFLOW", "PATTERNBDETECT", "PATTERNDETECT",
-                        "UNDERFLOW"):
+    for output_wire in ("OVERFLOW", "PATTERNBDETECT", "PATTERNDETECT", "UNDERFLOW"):
         site.add_source(
             bel=bel,
             cell_pin=output_wire,
@@ -318,8 +314,7 @@ def process_dsp48e1_site(top, features, set_features):
         bel.parameters["IS_{}_INVERTED".format(wire)] = "1'b{}".format(
             int(not "ZIS_{}_INVERTED".format(wire) in set_features))
 
-        site_pips = make_inverter_path(
-            wire, bel.parameters["IS_{}_INVERTED".format(wire)])
+        site_pips = make_inverter_path(wire, bel.parameters["IS_{}_INVERTED".format(wire)])
 
         site.add_sink(
             bel=bel,
@@ -452,17 +447,14 @@ def process_dsp48e1_site(top, features, set_features):
     else:
         bel.parameters["USE_SIMD"] = '"ONE48"'
 
-    bel.parameters["MASK"] = binary_value_from_multi_bit_feature(
-        features, make_target_feature("MASK"), 48)
-    bel.parameters["PATTERN"] = binary_value_from_multi_bit_feature(
-        features, make_target_feature("PATTERN"), 48)
+    bel.parameters["MASK"] = binary_value_from_multi_bit_feature(features,
+                                                                 make_target_feature("MASK"), 48)
+    bel.parameters["PATTERN"] = binary_value_from_multi_bit_feature(features,
+                                                                    make_target_feature("PATTERN"),
+                                                                    48)
 
-    bel.parameters[
-        "IS_ALUMODE_INVERTED"] = binary_value_from_multi_bit_feature(
-            features,
-            make_target_feature("ZIS_ALUMODE_INVERTED"),
-            4,
-            invert=True)
+    bel.parameters["IS_ALUMODE_INVERTED"] = binary_value_from_multi_bit_feature(
+        features, make_target_feature("ZIS_ALUMODE_INVERTED"), 4, invert=True)
     bel.parameters["IS_OPMODE_INVERTED"] = binary_value_from_multi_bit_feature(
         features, make_target_feature("ZIS_OPMODE_INVERTED"), 7, invert=True)
     bel.parameters["IS_INMODE_INVERTED"] = binary_value_from_multi_bit_feature(
@@ -474,8 +466,7 @@ def process_dsp48e1_site(top, features, set_features):
 
     bel.add_unconnected_port("ACOUT", 30, direction="output")
     for idx in range(30):
-        bel.map_bel_pin_to_cell_pin(bel.bel, "ACOUT{}".format(idx),
-                                    "ACOUT[{}]".format(idx))
+        bel.map_bel_pin_to_cell_pin(bel.bel, "ACOUT{}".format(idx), "ACOUT[{}]".format(idx))
 
     # bel.add_unconnected_port("BCIN", 18, direction="input")
     # for idx in range(18):
@@ -483,8 +474,7 @@ def process_dsp48e1_site(top, features, set_features):
 
     bel.add_unconnected_port("BCOUT", 18, direction="output")
     for idx in range(18):
-        bel.map_bel_pin_to_cell_pin(bel.bel, "BCOUT{}".format(idx),
-                                    "BCOUT[{}]".format(idx))
+        bel.map_bel_pin_to_cell_pin(bel.bel, "BCOUT{}".format(idx), "BCOUT[{}]".format(idx))
 
     # bel.add_unconnected_port("CARRYCASCIN", None, direction="input")
     # bel.map_bel_pin_to_cell_pin(bel.bel, "CARRYCASCIN", "CARRYCASCIN")

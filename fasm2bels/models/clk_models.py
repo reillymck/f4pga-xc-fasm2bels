@@ -21,7 +21,9 @@ import array
 from collections import defaultdict
 import re
 
-from .verilog_modeling import Bel, Site, make_site_pin_map, make_inverter_path
+from ..database.connection_db_utils import get_node_pkey
+from .verilog_modeling import Bel, Site, make_site_pin_map
+from .utils import make_inverter_path
 from fasm2bels.make_routes import make_routes, ZERO_NET, ONE_NET
 
 BUFHCE_RE = re.compile('BUFHCE_X([0-9]+)Y([0-9]+)')
@@ -95,29 +97,25 @@ def process_bufg(conn, top, tile, features):
         if 'IN_USE' not in set_features:
             continue
 
-        bufg_site = get_bufg_site(top.db, top.grid, tile,
-                                  features[0].feature.split('.')[2])
+        bufg_site = get_bufg_site(top.db, top.grid, tile, features[0].feature.split('.')[2])
         site = Site(features, site=bufg_site)
 
         bel = Bel('BUFGCTRL')
         bel.set_bel('BUFGCTRL')
-        bel.parameters['IS_IGNORE0_INVERTED'] = int(
-            'IS_IGNORE0_INVERTED' not in set_features)
-        bel.parameters['IS_IGNORE1_INVERTED'] = int(
-            'IS_IGNORE1_INVERTED' not in set_features)
+        bel.parameters['IS_IGNORE0_INVERTED'] = int('IS_IGNORE0_INVERTED' not in set_features)
+        bel.parameters['IS_IGNORE1_INVERTED'] = int('IS_IGNORE1_INVERTED' not in set_features)
         bel.parameters['IS_CE0_INVERTED'] = int('ZINV_CE0' not in set_features)
         bel.parameters['IS_CE1_INVERTED'] = int('ZINV_CE1' not in set_features)
         bel.parameters['IS_S0_INVERTED'] = int('ZINV_S0' not in set_features)
         bel.parameters['IS_S1_INVERTED'] = int('ZINV_S1' not in set_features)
-        bel.parameters['PRESELECT_I0'] = '"TRUE"' if (
-            'ZPRESELECT_I0' not in set_features) else '"FALSE"'
+        bel.parameters['PRESELECT_I0'] = '"TRUE"' if ('ZPRESELECT_I0'
+                                                      not in set_features) else '"FALSE"'
         bel.parameters['PRESELECT_I1'] = '"TRUE"' if int(
             'PRESELECT_I1' in set_features) else '"FALSE"'
         bel.parameters['INIT_OUT'] = int('INIT_OUT' in set_features)
 
         for sink in ('S0', 'S1', 'CE0', 'CE1', 'IGNORE0', 'IGNORE1'):
-            site_pips = make_inverter_path(
-                sink, bel.parameters['IS_{}_INVERTED'.format(sink)])
+            site_pips = make_inverter_path(sink, bel.parameters['IS_{}_INVERTED'.format(sink)])
             site.add_sink(bel, sink, sink, bel.bel, sink, site_pips=site_pips)
 
         for sink in ('I0', 'I1'):
@@ -177,17 +175,15 @@ def cleanup_hrow(top, site):
 
     # Identify all sinks driven by the BUFHCE, store their wire pkeys
     bufhce_o_net = top.nets[bufhce_o_wire_pkey]
-    clk_sinks = [
-        wire_pkey for wire_pkey in bufhce_o_net.route_wire_pkeys
-        if wire_pkey not in top.nets and wire_pkey in top.wire_pkey_to_wire
-        and top.wire_pkey_to_wire[wire_pkey] in top.wires
-    ]
+    clk_sinks = [(wire_pkey, get_node_pkey(wire_pkey))
+                 for wire_pkey in bufhce_o_net.route_wire_pkeys
+                 if wire_pkey not in top.nets and wire_pkey in top.wire_pkey_to_wire
+                 and top.wire_pkey_to_wire[wire_pkey] in top.wires]
 
     # Identify the clock source that drives the BUFHCE, store its pkey
     clk_source = top.net_map.get(bufhce_i_wire_pkey)
     if not clk_source:
-        raise AssertionError("No source found for BUFHCE input",
-                             bufhce_i_wire_pkey)
+        raise AssertionError("No source found for BUFHCE input", bufhce_i_wire_pkey)
 
     clk_source = clk_source.pop()
 
@@ -195,11 +191,9 @@ def cleanup_hrow(top, site):
 
     # Get other sinks that are driven by the same source as the BUFHCE
     # and store them
-    other_clk_sinks = [
-        w for w in bufhce_i_net.route_wire_pkeys
-        if w not in top.nets and w != bufhce_i_wire_pkey and w in top.
-        wire_pkey_to_wire and top.wire_pkey_to_wire[w] in top.wires
-    ]
+    other_clk_sinks = [(w, get_node_pkey(w)) for w in bufhce_i_net.route_wire_pkeys
+                       if w not in top.nets and w != bufhce_i_wire_pkey
+                       and w in top.wire_pkey_to_wire and top.wire_pkey_to_wire[w] in top.wires]
 
     # Identify the pip that bypasses the BUFHCE
     site_pin_map = make_site_pin_map(frozenset(site.site.site_pins))
@@ -219,15 +213,15 @@ def cleanup_hrow(top, site):
     nets = {}
     net_map = defaultdict(lambda: array.array('i'))
 
-    for sink_wire, src_wire in make_routes(
-            c=top.cursor,
-            wire_pkey_to_wire=top.wire_pkey_to_wire,
-            unrouted_sinks=clk_sinks + other_clk_sinks,
-            unrouted_sources=[clk_source],
-            allow_orphan_sinks=False,
-            nets=nets,
-            net_map=net_map,
-            source_to_sink_pip_map=top.source_to_sink_pip_map):
+    for sink_wire, src_wire in make_routes(c=top.cursor,
+                                           wire_pkey_to_wire=top.wire_pkey_to_wire,
+                                           unrouted_sinks=clk_sinks + other_clk_sinks,
+                                           unrouted_sources=[(clk_source, get_node_pkey(clk_source))
+                                                             ],
+                                           allow_orphan_sinks=False,
+                                           nets=nets,
+                                           net_map=net_map,
+                                           source_to_sink_pip_map=top.source_to_sink_pip_map):
         top.wire_assigns.remove_sink(sink_wire)
         top.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 
@@ -278,8 +272,7 @@ def process_hrow(conn, top, tile, features):
         if 'IN_USE' not in set_features:
             continue
 
-        bufhce_site = get_bufhce_site(top.db, top.grid, tile,
-                                      features[0].feature.split('.')[2])
+        bufhce_site = get_bufhce_site(top.db, top.grid, tile, features[0].feature.split('.')[2])
         site = Site(features, site=bufhce_site)
 
         bel = Bel('BUFHCE')
