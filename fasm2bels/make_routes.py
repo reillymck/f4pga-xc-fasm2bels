@@ -31,6 +31,10 @@ from .database.connection_db_utils import (get_tile_wires, get_node_pkey, get_wi
 ZERO_NET = -1
 ONE_NET = -2
 
+# Net.make_fixed_route expects ZERO_NET and ONE_NET to be negative
+assert ZERO_NET < 0
+assert ONE_NET < 0
+
 DEBUG = False
 
 # The following constants are used to wrap lists so that 1-length
@@ -57,42 +61,6 @@ _ERROR_NODES = []
 
 _c: sqlite3.Cursor = None
 _db: prjxray.db.Database = None
-
-
-def interpreter(local=None):
-    """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
-    import atexit
-    import code
-    import os
-    import readline
-    import rlcompleter
-    if local is None:
-        local = globals().copy()
-    else:
-        local.update(globals())
-
-    completer = rlcompleter.Completer(local)
-
-    # Enable tab completion
-    # Define the history file path
-    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
-
-    # Read existing history if available
-    try:
-        readline.read_history_file(history_file)
-    except FileNotFoundError:
-        pass
-
-    # Set the maximum number of lines in the history file
-    readline.set_history_length(50)
-
-    # Register a function to write the history on exit
-    atexit.register(readline.write_history_file, history_file)
-
-    # Enable tab completion
-    readline.set_completer(completer.complete)
-    readline.parse_and_bind("tab: complete")
-    code.interact(local=local)
 
 
 def init_defaults(cursor, db):
@@ -251,8 +219,7 @@ def output_builder(fixed_route):
 
     for i in fixed_route:
         if type(i) is list:
-            for i2 in output_builder(i):
-                yield i2
+            yield from output_builder(i)
         else:
             yield i
 
@@ -282,15 +249,24 @@ def find_downstream_node(wire_rows):
 class Net(object):
     """Object to present a net (e.g. a source and it sinks)."""
 
-    def __init__(self, source_wire_pkey):
+    __slots__ = [
+        "source_wire_pkey", "source_node_pkey", "route_wire_pkeys", "parent_nodes",
+        "incoming_wire_map", "pips"
+    ]
+
+    def __init__(self, source_wire_pkey, source_node_pkey):
         """Create a net.
 
         source_wire_pkey (int): A pkey from the wire table that is the source
             of this net.  This wire must be the wire connected to a site pin.
 
+        source_node_pkey (int): A pkey from the node table that is the source
+            of this net.  This node must be the node connected to the source wire.
+
         """
 
         self.source_wire_pkey = source_wire_pkey
+        self.source_node_pkey = source_node_pkey
         self.route_wire_pkeys = set()
         self.parent_nodes = {}
         self.incoming_wire_map = {}
@@ -331,21 +307,39 @@ class Net(object):
 
         self.parent_nodes[node_pkey] = parent_node_pkey
 
-        for wire_pkey in (w[0] for w in wire_rows):
-            net_map[wire_pkey].append(self.source_wire_pkey)
-            self.route_wire_pkeys.add(wire_pkey)
+        src = self.source_wire_pkey
+        route_wires = self.route_wire_pkeys
+        for row in wire_rows:
+            wire_pkey = row[0]
+            net_map[wire_pkey].append(src)
+            route_wires.add(wire_pkey)
 
-    def expand_source_ppips(self, net_map, source_node_pkey):
+    def expand_source_ppips(self, net_map):
         """Propigate net downstream through trival PPIP connections."""
-        parent_node_pkey = None
-        pip = None
-        # source_node_pkey = get_node_pkey(self.source_wire_pkey)
+        root_wire_pkey = self.source_wire_pkey
+        source_node_pkey = self.source_node_pkey
+        parents = self.parent_nodes
+        pips = self.pips
+        route_wires = self.route_wire_pkeys
+        wire_rows = get_wires_in_node(source_node_pkey)
+        parents[source_node_pkey] = None
+
+        parent_node_pkey = source_node_pkey
+        source_node_pkey, pip = find_downstream_node(wire_rows)
 
         while source_node_pkey is not None:
-            wire_rows = get_wires_in_node(source_node_pkey)
-            self.add_node(net_map, source_node_pkey, parent_node_pkey, wire_rows, pip=pip)
+            new_rows = get_wires_in_node(source_node_pkey)
+            wire_rows += new_rows
+            self.parent_nodes[source_node_pkey] = parent_node_pkey
+            if pip is not None:
+                pips[source_node_pkey] = pip
             parent_node_pkey = source_node_pkey
-            source_node_pkey, pip = find_downstream_node(wire_rows)
+            source_node_pkey, pip = find_downstream_node(new_rows)
+
+        for row in wire_rows:
+            wire_pkey = row[0]
+            net_map[wire_pkey].append(root_wire_pkey)
+            route_wires.add(wire_pkey)
 
     def prune_antennas(self, sink_node_pkeys):
         """Remove entries from parent_nodes that belong to antenna wires.
@@ -388,28 +382,22 @@ class Net(object):
         for sink, src in self.parent_nodes.items():
             source_to_sink_node_map[src].append(sink)
 
-        if self.source_wire_pkey not in [ZERO_NET, ONE_NET]:
+        if self.source_wire_pkey > 0:
             fixed_route = []
-            descend_fixed_route(get_node_pkey(self.source_wire_pkey), fixed_route,
-                                self.incoming_wire_map, source_to_sink_node_map)
+            descend_fixed_route(self.source_node_pkey, fixed_route, self.incoming_wire_map,
+                                source_to_sink_node_map)
 
-            for i in output_builder(fixed_route):
-                yield i
+            yield from output_builder(fixed_route)
+
         else:
-            source_nodes = [
-                node for node, parent_node in self.parent_nodes.items()
-                if parent_node == self.source_wire_pkey
-            ]
-
             yield TCL_LIST_OPEN
 
-            for source_node in source_nodes:
+            for source_node in source_to_sink_node_map[self.source_wire_pkey]:
                 yield "("
                 fixed_route = []
                 descend_fixed_route(source_node, fixed_route, self.incoming_wire_map,
                                     source_to_sink_node_map)
-                for i in output_builder(fixed_route):
-                    yield i
+                yield from output_builder(fixed_route)
 
                 yield ")"
 
@@ -665,12 +653,12 @@ def expand_sink(
 def init_sources(unrouted_sources, nets, net_map):
     "Create net objects for source pkeys, vcc, and gnd, and propagate nets through any ppips."
     for wire_pkey, node_pkey in unrouted_sources:
-        new_net = Net(wire_pkey)
-        new_net.expand_source_ppips(net_map, node_pkey)
+        new_net = Net(wire_pkey, node_pkey)
+        new_net.expand_source_ppips(net_map)
         nets[wire_pkey] = new_net
 
-    nets[ZERO_NET] = Net(ZERO_NET)
-    nets[ONE_NET] = Net(ONE_NET)
+    nets[ZERO_NET] = Net(ZERO_NET, ZERO_NET)
+    nets[ONE_NET] = Net(ONE_NET, ONE_NET)
 
 
 def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks, unrouted_sources,
@@ -692,15 +680,15 @@ def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks, unrouted_s
     def report_sources():
         print("// Source wire pkeys:")
         for wire_pkey, _ in unrouted_sources:
-            c.execute("SELECT phy_tile_pkey, wire_in_tile_pkey FROM wire WHERE pkey = ?",
-                      (wire_pkey, ))
-            phy_tile_pkey, wire_in_tile_pkey = c.fetchone()
+            _c.execute("SELECT phy_tile_pkey, wire_in_tile_pkey FROM wire WHERE pkey = ?",
+                       (wire_pkey, ))
+            phy_tile_pkey, wire_in_tile_pkey = _c.fetchone()
 
-            c.execute("SELECT name FROM wire_in_tile WHERE pkey = ?", (wire_in_tile_pkey, ))
-            (name, ) = c.fetchone()
+            _c.execute("SELECT name FROM wire_in_tile WHERE pkey = ?", (wire_in_tile_pkey, ))
+            name = _c.fetchone()[0]
 
-            c.execute("SELECT name FROM phy_tile WHERE pkey = ?", (phy_tile_pkey, ))
-            tile = c.fetchone()[0]
+            _c.execute("SELECT name FROM phy_tile WHERE pkey = ?", (phy_tile_pkey, ))
+            tile = _c.fetchone()[0]
 
             print("//", wire_pkey, tile, name)
 
@@ -727,12 +715,9 @@ def make_routes(c: sqlite3.Cursor, wire_pkey_to_wire, unrouted_sinks, unrouted_s
                 else:
                     yield wire_pkey_to_wire[wire_pkey], wire_pkey_to_wire[source_wire_pkey]
         else:
-            c.execute(
-                """
-SELECT name FROM phy_tile WHERE pkey = (SELECT phy_tile_pkey FROM wire WHERE pkey = ?)""",
-                (wire_pkey, ),
-            )
-            tile_name = c.fetchone()[0]
+            sel_phy_pkey = "(SELECT phy_tile_pkey FROM wire WHERE pkey = ?)"
+            _c.execute("SELECT name FROM phy_tile WHERE pkey = " + sel_phy_pkey, (wire_pkey, ))
+            tile_name = _c.fetchone()[0]
 
             is_pss = tile_name.startswith("PSS")
 

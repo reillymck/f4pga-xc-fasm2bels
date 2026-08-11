@@ -61,8 +61,8 @@ def verify_pkeys(cursor):
     """
     Make sure pkeys are compatible with fasm2bels assumptions.
 
-    The code assumes non-negative pkeys and pkey values can be represented
-    in a 32 bit integer. However, sqlite can behave otherwise.
+    The code assumes non-negative pkeys, pkey != 0, and pkey values can be 
+    represented in a 32 bit integer. However, sqlite can behave otherwise.
 
     Raises IncompatibleDatabase Exception if any check fails.
     """

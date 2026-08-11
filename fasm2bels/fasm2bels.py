@@ -587,8 +587,7 @@ def main():
         missed = top.top_level_signal_nets - top.all_root
         if missed:
             print("WARNING: The following top-level ports were not successfully connected to" \
-                 f" logic and will be excluded from the output files:\n{missed}",
-                file=sys.stderr)
+                 f" logic and will be excluded from the output files:\n{missed}")
 
     # IBUF IOSTANDARDS are checked here, after routing and pruning,
     # as we don't need to issue IOSTANDARD warnings/errors for

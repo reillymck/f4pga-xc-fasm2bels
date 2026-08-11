@@ -2090,7 +2090,7 @@ class Module(object):
 
     def is_top_level(self, wire):
         """ Returns true if specified wire is a top level wire. """
-        return wire in self.root_in or wire in self.root_out or wire in self.root_inout
+        return wire in self.all_root
 
     def add_site(self, site):
         """ Adds a site to the module. """
