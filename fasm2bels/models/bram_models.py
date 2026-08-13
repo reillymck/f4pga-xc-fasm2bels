@@ -22,15 +22,48 @@ import re
 
 import fasm
 
-from .verilog_modeling import Bel, Site
+from .verilog.primitives import Bel, Site
 from .utils import make_inverter_path
 
+# (BEL property, fasm feature, is_feature_inverted, value_width)
+# Build as global so it isn't reconstructed for every BRAM site.
+BRAM18_INIT_PARAMS = [
+    ("INIT_A", ["ZINIT_A"], True, 18),
+    ("INIT_B", ["ZINIT_B"], True, 18),
+    ("SRVAL_A", ["ZSRVAL_A"], True, 18),
+    ("SRVAL_B", ["ZSRVAL_B"], True, 18),
+]
 
-def get_init(features, target_features, invert, width):
+for pidx in range(8):
+    BRAM18_INIT_PARAMS.append((f"INITP_0{pidx}", [f"INITP_0{pidx}"], False, 256))
+
+for idx in range(0x40):
+    BRAM18_INIT_PARAMS.append((f"INIT_{idx:02X}", [f"INIT_{idx:02X}"], False, 256))
+
+BRAM36_INIT_PARAMS = [
+    ("INIT_A", ["RAMB18_Y0.ZINIT_A", "RAMB18_Y1.ZINIT_A"], True, 36),
+    ("INIT_B", ["RAMB18_Y0.ZINIT_B", "RAMB18_Y1.ZINIT_A"], True, 36),
+    ("SRVAL_A", ["RAMB18_Y0.ZSRVAL_A", "RAMB18_Y1.ZSRVAL_A"], True, 36),
+    ("SRVAL_B", ["RAMB18_Y0.ZSRVAL_B", "RAMB18_Y1.ZSRVAL_B"], True, 36),
+]
+
+for pidx in range(8):
+    BRAM36_INIT_PARAMS.append((f"INITP_{pidx:02X}", [f"RAMB18_Y0.INITP_{pidx:02X}"], False, 256))
+    BRAM36_INIT_PARAMS.append(
+        (f"INITP_{pidx + 8:02X}", [f"RAMB18_Y1.INITP_{pidx:02X}"], False, 256))
+
+for idx in range(0x40):
+    BRAM36_INIT_PARAMS.append((f"INIT_{idx:02X}", [f"RAMB18_Y0.INIT_{idx:02X}"], False, 256))
+    BRAM36_INIT_PARAMS.append((f"INIT_{idx + 0x40:02X}", [f"RAMB18_Y1.INIT_{idx:02X}"], False, 256))
+
+
+def get_init(features, loc_prefix, target_features, invert, width):
     """Returns INIT argument for specified feature.
 
     features: List of fasm.SetFeature objects
-    target_feature (list[str]): Target feature prefix (e.g. INIT_A or INITP_0).
+    loc_prefix (str): Location prefix for fasm feature.
+                      Ex: "BRAM_L_X6Y0" or "BRAM_L_X6Y0.RAMB18_Y0"
+    target_features (list[str]): Target feature prefix (e.g. INIT_A or INITP_0).
         If multiple features are specified, first feature will be set at LSB.
     invert (bool): Controls whether output value should be bit inverted.
     width (int): Bit width of INIT value.
@@ -45,7 +78,7 @@ def get_init(features, target_features, invert, width):
     for idx, target_feature in enumerate(target_features):
         init = 0
         for f in features:
-            if f.feature.startswith(target_feature):
+            if f.feature == f'{loc_prefix}.{target_feature}':
                 for canon_f in fasm.canonical_features(f):
                     if canon_f.start is None:
                         init |= 1
@@ -92,6 +125,7 @@ def get_bram36_site(db, grid, tile):
 
     assert False, sites
 
+
 def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     """Returns True if the two BRAM18's in this tile can be merged into a BRAM36.
 
@@ -110,8 +144,8 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     bram_y1 = bram_sites[1].maybe_get_bel("RAMB18E1")
     assert bram_y1 is not None
 
-    matching_wires = (("WEA", 4), ("WEBWE", 8), ("ADDRARDADDR", 14), 
-                      ("ADDRATIEHIGH", 2), ("ADDRBWRADDR", 14), ("ADDRBTIEHIGH", 2))
+    matching_wires = (("WEA", 4), ("WEBWE", 8), ("ADDRARDADDR", 14), ("ADDRATIEHIGH", 2),
+                      ("ADDRBWRADDR", 14), ("ADDRBTIEHIGH", 2))
 
     for wire_base, nwires in matching_wires:
         for idx in range(nwires):
@@ -288,10 +322,10 @@ def clean_up_to_bram36(top, site):
     bel.remap_bel_pin_to_cell_pin(bel.bel, "ADDRBWRADDRL15", "ADDRBWRADDR[15]")
 
     if bel.parameters["WRITE_WIDTH_A"] < 18:  # WEA is 1 bit or 4 bits
-        idx_iter = zip(range(4), (0,0,0,0))
+        idx_iter = zip(range(4), (0, 0, 0, 0))
     else:
         idx_iter = zip(range(4), range(4))
-    
+
     for idx, cell_idx in idx_iter:
         wea_l = f"WEAL{idx}"
         wea_u = f"WEAU{idx}"
@@ -436,52 +470,35 @@ def process_bram_site(top, features, set_features):
 
     fifo_site = bram_site.type == "FIFO18E1"
 
-    fifo_site_wire_map = {
-        "REGCEAREGCE": "REGCE",
-        "REGCLKARDRCLK": "RDRCLK",
-        "RSTRAMARSTRAM": "RST",
-        "RSTREGARSTREG": "RSTREG",
-        "ENBWREN": "WREN",
-        "CLKBWRCLK": "WRCLK",
-        "ENARDEN": "RDEN",
-        "CLKARDCLK": "RDCLK",
-    }
+    fifo_site_wire_map = {}
+    if fifo_site:
+        fifo_site_wire_map = {
+            "REGCEAREGCE": "REGCE",
+            "REGCLKARDRCLK": "RDRCLK",
+            "RSTRAMARSTRAM": "RST",
+            "RSTREGARSTREG": "RSTREG",
+            "ENBWREN": "WREN",
+            "CLKBWRCLK": "WRCLK",
+            "ENARDEN": "RDEN",
+            "CLKARDCLK": "RDCLK",
+        }
 
-    for idx in range(16):
-        fifo_site_wire_map["DOADO{}".format(idx)] = "DO{}".format(idx)
-        fifo_site_wire_map["DOBDO{}".format(idx)] = "DO{}".format(idx + 16)
+        for idx in range(16):
+            fifo_site_wire_map["DOADO{}".format(idx)] = "DO{}".format(idx)
+            fifo_site_wire_map["DOBDO{}".format(idx)] = "DO{}".format(idx + 16)
 
-    for idx in range(2):
-        fifo_site_wire_map["DOPADOP{}".format(idx)] = "DOP{}".format(idx)
-        fifo_site_wire_map["DOPBDOP{}".format(idx)] = "DOP{}".format(idx + 2)
+        for idx in range(2):
+            fifo_site_wire_map["DOPADOP{}".format(idx)] = "DOP{}".format(idx)
+            fifo_site_wire_map["DOPBDOP{}".format(idx)] = "DOP{}".format(idx + 2)
 
     def make_wire(wire_name):
-        if fifo_site and wire_name in fifo_site_wire_map:
-            return fifo_site_wire_map[wire_name]
-        else:
-            return wire_name
+        return fifo_site_wire_map.get(wire_name, wire_name)
 
     # Parameters
+    prefix = f"{aparts[0]}.{aparts[1]}"
 
-    def make_target_feature(feature):
-        return "{}.{}.{}".format(aparts[0], aparts[1], feature)
-
-    parameter_binds = [
-        ("INIT_A", ["ZINIT_A"], True, 18),
-        ("INIT_B", ["ZINIT_B"], True, 18),
-        ("SRVAL_A", ["ZSRVAL_A"], True, 18),
-        ("SRVAL_B", ["ZSRVAL_B"], True, 18),
-    ]
-
-    for pidx in range(8):
-        parameter_binds.append(("INITP_0{}".format(pidx), ["INITP_0{}".format(pidx)], False, 256))
-
-    for idx in range(0x40):
-        parameter_binds.append(("INIT_{:02X}".format(idx), ["INIT_{:02X}".format(idx)], False, 256))
-
-    for vparam, fparam, invert, width in parameter_binds:
-        bel.parameters[vparam] = get_init(
-            features, [make_target_feature(p) for p in fparam], invert=invert, width=width)
+    for vparam, fparam, invert, width in BRAM18_INIT_PARAMS:
+        bel.parameters[vparam] = get_init(features, prefix, fparam, invert, width)
 
     bel.parameters["DOA_REG"] = int("DOA_REG" in set_features)
     bel.parameters["DOB_REG"] = int("DOB_REG" in set_features)
@@ -623,11 +640,7 @@ def process_bram_site(top, features, set_features):
             sink_site_type_pin=wire,
         )
 
-    for wire in (
-            "REGCLKARDRCLK",
-            "REGCLKB",
-    ):
-
+    for wire in ("REGCLKARDRCLK", "REGCLKB"):
         wire_inverted = not f"ZINV_{wire}" in set_features
         site_pips = make_inverter_path(wire, wire_inverted)
 
@@ -688,11 +701,11 @@ def process_bram_site(top, features, set_features):
 
     for input_wire, width in input_wires:
         for idx in range(width):
-            site_wire = "{}{}".format(input_wire, idx)
+            site_wire = f"{input_wire}{idx}"
             wire_name = make_wire(site_wire)
             site.add_sink(
                 bel=bel,
-                cell_pin="{}[{}]".format(input_wire, idx),
+                cell_pin=f"{input_wire}[{idx}]",
                 sink_site_pin=wire_name,
                 bel_name=bel.bel,
                 bel_pin=site_wire,
@@ -703,18 +716,18 @@ def process_bram_site(top, features, set_features):
     for idx in range(4):
         site.add_sink(
             bel=bel,
-            cell_pin="WEA[{}]".format(idx),
-            sink_site_pin="WEA{}".format(idx),
+            cell_pin=f"WEA[{idx}]",
+            sink_site_pin=f"WEA{idx}",
             bel_name=bel.bel,
-            bel_pin="WEA{}".format(idx),
+            bel_pin=f"WEA{idx}",
         )
     for idx in range(8):
         site.add_sink(
             bel=bel,
-            cell_pin="WEBWE[{}]".format(idx),
-            sink_site_pin="WEBWE{}".format(idx),
+            cell_pin=f"WEBWE[{idx}]",
+            sink_site_pin=f"WEBWE{idx}",
             bel_name=bel.bel,
-            bel_pin="WEBWE{}".format(idx),
+            bel_pin=f"WEBWE{idx}",
         )
 
     for output_wire, width in [
@@ -724,9 +737,9 @@ def process_bram_site(top, features, set_features):
         ("DOPBDOP", 2),
     ]:
         for idx in range(width):
-            input_wire = "{}{}".format(output_wire, idx)
+            input_wire = f"{output_wire}{idx}"
             wire_name = make_wire(input_wire)
-            pin_name = "{}[{}]".format(output_wire, idx)
+            pin_name = f"{output_wire}[{idx}]"
             site.add_source(
                 bel=bel,
                 cell_pin=pin_name,
@@ -920,31 +933,8 @@ def process_bram36_site(top, features, set_features):
 
     # Parameters
 
-    def make_target_feature(feature):
-        return "{}.{}".format(aparts[0], feature)
-
-    parameter_binds = [
-        ("INIT_A", ["RAMB18_Y0.ZINIT_A", "RAMB18_Y1.ZINIT_A"], True, 36),
-        ("INIT_B", ["RAMB18_Y0.ZINIT_B", "RAMB18_Y1.ZINIT_A"], True, 36),
-        ("SRVAL_A", ["RAMB18_Y0.ZSRVAL_A", "RAMB18_Y1.ZSRVAL_A"], True, 36),
-        ("SRVAL_B", ["RAMB18_Y0.ZSRVAL_B", "RAMB18_Y1.ZSRVAL_B"], True, 36),
-    ]
-
-    for pidx in range(8):
-        parameter_binds.append(("INITP_{:02X}".format(pidx), ["RAMB18_Y0.INITP_{:02}".format(pidx)],
-                                False, 256))
-        parameter_binds.append(("INITP_{:02X}".format(pidx + 8),
-                                ["RAMB18_Y1.INITP_{:02X}".format(pidx)], False, 256))
-
-    for idx in range(0x40):
-        parameter_binds.append(("INIT_{:02X}".format(idx), ["RAMB18_Y0.INIT_{:02X}".format(idx)],
-                                False, 256))
-        parameter_binds.append(("INIT_{:02X}".format(idx + 0x40),
-                                ["RAMB18_Y1.INIT_{:02X}".format(idx)], False, 256))
-
-    for vparam, fparam, invert, width in parameter_binds:
-        bel.parameters[vparam] = get_init(
-            features, [make_target_feature(p) for p in fparam], invert=invert, width=width)
+    for vparam, fparam, invert, width in BRAM36_INIT_PARAMS:
+        bel.parameters[vparam] = get_init(features, aparts[0], fparam, invert, width)
 
     remap_init(bel.parameters)
 

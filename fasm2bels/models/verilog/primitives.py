@@ -44,250 +44,19 @@ Bel.set_bel must be called to ensure that Vivado places the BEL in the exact
 location.
 """
 
-import array
-import functools
 import re
 
 import fasm
 from collections import defaultdict
 
-from .utils import make_bus, flatten_wires, unescape_verilog_name, escape_verilog_name
-from ..make_routes import (init_defaults, make_routes, ONE_NET, ZERO_NET, prune_antennas,
-                           check_for_default, check_downstream_default)
-from ..database.connection_db_utils import get_wire_node_pkeys, maybe_get_pip_wires, get_tile_wires, get_wire_in_tile_pkey, get_named_tile_wires
-from ..lib.interchange import create_site_routing
-
-
-def pin_to_wire_and_idx(pin):
-    """ Break pin name into wire name and vector index.
-
-    Arguments
-    ---------
-    pin : str
-        Pin name, with optional vector index.
-
-    Returns
-    -------
-    wire : str
-        Wire name
-    idx : int
-        Vector index
-
-    >>> pin_to_wire_and_idx('A')
-    ('A', None)
-    >>> pin_to_wire_and_idx('A[0]')
-    ('A', 0)
-    >>> pin_to_wire_and_idx('A[1]')
-    ('A', 1)
-
-    """
-    idx = pin.rfind('[')
-    if idx == -1:
-        return (pin, None)
-    else:
-        assert pin[-1] == ']'
-        return (pin[:idx], int(pin[idx + 1:-1]))
-
-
-class ConnectionModel(object):
-    """ Constant, Wire, Bus and NoConnect objects represent a small interface
-    for Verilog module instance connection descriptions.
-    """
-
-    def to_string(self, net_map=None):
-        """ Returns the string representing this models connection in verilog.
-
-        Arguments
-        ---------
-        net_map : map of str to str
-            Optional wire renaming map.  If present, leaf wires should be
-            renamed through the map.
-
-        Returns
-        -------
-        str representing valid Verilog to model the connect by this object.
-
-        """
-        pass
-
-    def iter_wires(self):
-        """ Iterates over wires present on this object.
-
-        Yields
-        ------
-        Vector index : int
-            Is None for scalar connections, otherwise an integer that
-            represents the index into the vector.
-        Connection : str
-            Verilog representing this connection.
-
-        """
-        pass
-
-    def output_interchange(self, parent_cell, instance_name, port, constant_nets, net_map):
-        """ Output interchange format for connection.
-
-        parent_cell : Cell python object
-            Cell that contains this connection.
-
-        instance_name : str
-            Name of cell instance that this connection belongs too.
-
-        port : str
-            Name of port on cell instance this connection is connected too.
-
-        constant_nets : dict
-            Map of 0/1 to net names for constants nets (e.g.
-            {0: "<const0>", 1: "<const1>"}).
-
-        net_map : map of str to str
-            Optional wire renaming map.  If present, leaf wires should be
-            renamed through the map.
-
-        idx : int, optional
-            Bus index for bussed ports, should be None otherwise.
-
-        """
-        pass
-
-    def bus_width(self):
-        """ Returns the width of the bus if a bussed port, otherwise None. """
-        pass
-
-
-class Constant(ConnectionModel):
-    """ Represents a boolean constant, e.g. 1'b0 or 1'b1. """
-
-    def __init__(self, value):
-        assert value in [0, 1]
-        self.value = value
-
-    def to_string(self, net_map=None):
-        return "1'b{}".format(self.value)
-
-    def __repr__(self):
-        return 'Constant({})'.format(self.value)
-
-    def iter_wires(self):
-        return iter([])
-
-    def output_interchange(self,
-                           parent_cell,
-                           instance_name,
-                           port,
-                           constant_nets,
-                           net_map,
-                           idx=None):
-        parent_cell.connect_net_to_instance(net_name=constant_nets[self.value],
-                                            instance_name=instance_name,
-                                            port=port,
-                                            idx=idx)
-
-    def bus_width(self):
-        return None
-
-
-class Wire(ConnectionModel):
-    """ Represents a single wire connection. """
-
-    def __init__(self, wire):
-        self.wire = wire
-
-    def to_string(self, net_map=None):
-        if net_map is None:
-            return self.wire
-        else:
-            if self.wire in net_map:
-                return net_map[self.wire]
-            else:
-                return self.wire
-
-    def __repr__(self):
-        return 'Wire({})'.format(repr(self.wire))
-
-    def iter_wires(self):
-        yield (None, self.wire)
-
-    def output_interchange(self,
-                           parent_cell,
-                           instance_name,
-                           port,
-                           constant_nets,
-                           net_map,
-                           idx=None):
-        net_name = unescape_verilog_name(self.to_string(net_map))
-
-        if net_name == "1'b1":
-            net_name = constant_nets[1]
-        elif net_name == "1'b0":
-            net_name = constant_nets[0]
-
-        parent_cell.connect_net_to_instance(net_name=net_name,
-                                            instance_name=instance_name,
-                                            port=port,
-                                            idx=idx)
-
-    def bus_width(self):
-        return None
-
-
-class Bus(ConnectionModel):
-    """ Represents a vector wire connection.
-
-    Arguments
-    ---------
-    wires : list of Constant or Wire objects.
-
-    """
-
-    def __init__(self, wires):
-        self.wires = wires
-
-    def to_string(self, net_map=None):
-        return '{' + ', '.join(wire.to_string(net_map=net_map) for wire in self.wires[::-1]) + '}'
-
-    def __repr__(self):
-        return 'Bus({})'.format(repr(self.wires))
-
-    def iter_wires(self):
-        for idx, wire in enumerate(self.wires):
-            for _, real_wire in wire.iter_wires():
-                yield (idx, real_wire)
-
-    def output_interchange(self, parent_cell, instance_name, port, constant_nets, net_map):
-        for idx, wire in enumerate(self.wires):
-            wire.output_interchange(parent_cell, instance_name, port, constant_nets, net_map, idx)
-
-    def bus_width(self):
-        return len(self.wires)
-
-
-class NoConnect(ConnectionModel):
-    """ Represents an unconnected port. """
-
-    def __init__(self):
-        pass
-
-    def to_string(self, net_map=None):
-        return ''
-
-    def __repr__(self):
-        return 'NoConnect()'
-
-    def iter_wires(self):
-        return iter([])
-
-    def output_interchange(self,
-                           parent_cell,
-                           instance_name,
-                           port,
-                           constant_nets,
-                           net_map,
-                           idx=None):
-        pass
-
-    def bus_width(self):
-        return None
+from .connection_models import Constant, Wire, Bus, NoConnect, WireAssignsBimap
+from ..utils import (make_bus, flatten_wires, unescape_verilog_name, escape_verilog_name,
+                     merge_exclusive_dicts, merge_exclusive_sets, pin_to_wire_and_idx,
+                     make_site_pin_map)
+from ...make_routes import (init_defaults, make_routes, ONE_NET, ZERO_NET, prune_antennas,
+                            check_for_default, check_downstream_default)
+from ...database.connection_db_utils import maybe_get_pip_wires, get_tile_wires, get_wire_in_tile_pkey, get_named_tile_wires
+from ...lib.interchange import create_site_routing
 
 
 class Bel(object):
@@ -345,9 +114,7 @@ class Bel(object):
         # Map of (bel_name, bel_pin) -> net name.
         self.physical_net_names = {}
 
-        # Map of cell pins -> net_names, as determined during
-        # output_site_routing.
-        #
+        # Map {cell pins: net_names}, as determined during output_site_routing.
         # This map properly accounts for any physical_bels and
         # physical_net_names present in the Bel object.
         self.final_net_names = {}
@@ -749,43 +516,7 @@ class Site(object):
         self.site_wire_to_wire_pkey = {}
         self.site_type_pins = {}
 
-        if features:
-            aparts = features[0].feature.split('.')
-
-            for f in features:
-                if f.value == 0:
-                    continue
-
-                if merged_site:
-                    parts = f.feature.split('.')
-                    assert parts[0] == aparts[0]
-                    self.set_features.add(
-                        fasm.SetFasmFeature(
-                            feature='.'.join(parts[1:]),
-                            start=f.start,
-                            end=f.end,
-                            value=f.value,
-                            value_format=f.value_format,
-                        ))
-                else:
-                    parts = f.feature.split('.')
-                    assert parts[0] == aparts[0]
-                    assert parts[1] == aparts[1]
-                    self.set_features.add(
-                        fasm.SetFasmFeature(
-                            feature='.'.join(parts[2:]),
-                            start=f.start,
-                            end=f.end,
-                            value=f.value,
-                            value_format=f.value_format,
-                        ))
-
-        # Features as strings
-        self.features = set([f.feature for f in self.set_features])
-
-        if tile is None:
-            self.tile = aparts[0]
-        else:
+        if tile is not None:
             self.tile = tile
 
         self.site = site
@@ -800,6 +531,36 @@ class Site(object):
         # Map of source site routing tuple to set of site routing tuples that
         # are downstream from the source.
         self.site_routing = {}
+
+        if not features:
+            return
+
+        aparts = features[0].feature.split('.')
+
+        if tile is None:
+            self.tile = aparts[0]
+
+        for f in features:
+            if f.value == 0:
+                continue
+
+            parts = f.feature.split('.')
+            assert parts[0] == aparts[0]
+            if merged_site:
+                feat = '.'.join(parts[1:])
+            else:
+                assert parts[1] == aparts[1]
+                feat = '.'.join(parts[2:])
+
+            new_feature = fasm.SetFasmFeature(
+                feature=feat,
+                start=f.start,
+                end=f.end,
+                value=f.value,
+                value_format=f.value_format,
+            )
+            self.set_features.add(new_feature)
+            self.features.add(feat)
 
     def override_site_type(self, site_type):
         """ Set the site type override for this site.
@@ -1460,7 +1221,6 @@ class Site(object):
 
             prefix_wire = prefix + wire
             wires.add(prefix_wire)
-            # pkey_pairs = get_wire_node_pkeys(self.tile, site_pin_map[wire])
             pkey_pairs = tile_wires[site_pin_map[wire]]
             wire_pkey, node_pkey = pkey_pairs
             wire_pkey_to_wire[wire_pkey] = prefix_wire
@@ -1473,7 +1233,6 @@ class Site(object):
 
             prefix_wire = prefix + wire
             wires.add(prefix_wire)
-            # wire_pkey, node_pkey = get_wire_node_pkeys(self.tile, site_pin_map[wire])
             pkey_pairs = tile_wires[site_pin_map[wire]]
             wire_pkey, node_pkey = pkey_pairs
 
@@ -1507,11 +1266,8 @@ class Site(object):
             if sink_wire not in site_pin_map:
                 continue
 
-            # sink_wire_pkey, _ = get_wire_node_pkeys(self.tile, site_pin_map[sink_wire])
             sink_pin = site_pin_map[sink_wire]
             sink_wire_pkey, _ = tile_wires[sink_pin]
-            # source_wire_pkey, source_node_pkey = get_wire_node_pkeys(self.tile,
-            #                                                          site_pin_map[source_wire])
             source_pin = site_pin_map[source_wire]
             source_wire_pkey, _ = tile_wires[source_pin]
 
@@ -1686,124 +1442,6 @@ class Site(object):
                                                 and self.has_feature_with_part("DRIVE"))
 
 
-@functools.lru_cache(maxsize=None)
-def make_site_pin_map(site_pins):
-    """ Create map of site pin names to tile wire names. """
-    return {site_pin.name: site_pin.wire for site_pin in site_pins}
-
-
-def merge_exclusive_sets(set_a, set_b):
-    """ set_b into set_a after verifying that set_a and set_b are disjoint. """
-    assert set_a.isdisjoint(set_b), (set_a & set_b)
-    set_a |= set_b
-
-
-def merge_exclusive_dicts(dict_a, dict_b):
-    """ dict_b into dict_a after verifying that dict_a and dict_b have disjoint keys. """
-    assert dict_a.keys().isdisjoint(dict_b.keys())
-    dict_a.update(dict_b)
-
-
-class WireAssignsBimap():
-    """ Bidirectional map of sink wires to source wires modelling wires.
-
-    Provides methods to add and remove assignments to the bimap.
-
-    Supports having multiple sources per sink in the event of ambiguous models.
-    Extra sources must be removed before final wire assignments can be
-    generated.
-
-    """
-
-    def __init__(self):
-        self.sink_to_source_wires = defaultdict(set)
-        self.source_to_sink_wires = defaultdict(set)
-
-    def add_wire(self, sink_wire, src_wire):
-        """ Add a wire assignment to the bimap.
-
-        Models the verilog:
-
-        assign <sink_wire> = <source_wire>;
-        """
-        self.sink_to_source_wires[sink_wire].add(src_wire)
-        self.source_to_sink_wires[src_wire].add(sink_wire)
-
-    def yield_wires(self):
-        """ Yields (sink, source) pairs.
-
-            AssertionError : If multiple sources are currently defined for
-            this sink.
-        """
-        for sink_wire, source_wires in self.sink_to_source_wires.items():
-            assert len(source_wires) == 1, (sink_wire, source_wires)
-
-            yield sink_wire, list(source_wires)[0]
-
-    def is_sink(self, wire):
-        """ Is the wire a sink wire? """
-        return wire in self.sink_to_source_wires
-
-    def is_source(self, wire):
-        """ Is the wire a source wire? """
-        return wire in self.source_to_sink_wires
-
-    def get_source_for_sink(self, wire):
-        """ Get the root source for a specified sink.
-
-        In the event that the source is also a sink, returns the source of
-        that wire, repeated until the root is found.
-        """
-        while self.is_sink(wire):
-            wires = self.sink_to_source_wires[wire]
-            assert len(wires) == 1, wires
-            wire = list(wires)[0]
-
-        return wire
-
-    def find_sources_from_sink(self, sink_wire):
-        """ Return a set of sources from the sink, empty if there are no sources. """
-        return self.sink_to_source_wires[sink_wire]
-
-    def find_sinks_from_source(self, source_wire):
-        """ Return a set of sinks from the source, empty if there are no sink. """
-        return self.source_to_sink_wires[source_wire]
-
-    def remove_source(self, source_wire):
-        """ Remove a source from the map.
-
-        Generates an AssertionError if the last source from a sink is removed.
-
-        """
-        if source_wire not in self.source_to_sink_wires:
-            return
-
-        for sink in self.source_to_sink_wires[source_wire]:
-            other_source_wires = self.sink_to_source_wires[sink]
-            if len(other_source_wires) == 1:
-                assert source_wire not in other_source_wires, source_wire
-            else:
-                other_source_wires.remove(source_wire)
-
-        del self.source_to_sink_wires[source_wire]
-
-    def remove_sink(self, sink_wire):
-        """ Remove a sink from the map. """
-        if sink_wire not in self.sink_to_source_wires:
-            return
-
-        for source_wire in self.sink_to_source_wires[sink_wire]:
-            self.source_to_sink_wires[source_wire].remove(sink_wire)
-        del self.sink_to_source_wires[sink_wire]
-
-    def merge_wire_assigns_dict(self, wire_assigns_dict):
-        """ Add additional wire assigns in the form of a sink to source list map. """
-        merge_exclusive_dicts(self.sink_to_source_wires, wire_assigns_dict)
-        for sink_wire, source_wires in wire_assigns_dict.items():
-            for source_wire in source_wires:
-                self.source_to_sink_wires[source_wire].add(sink_wire)
-
-
 class Module(object):
     """ Object to model a design. """
 
@@ -1814,7 +1452,7 @@ class Module(object):
         self.conn = conn
         self.cursor = conn.cursor()
         init_defaults(self.cursor, self.db)
-        self.sites = []
+        self.sites = defaultdict(dict)  # {tile_name: {site_name: Site}}
         self.source_bels = {}
         self.disabled_drcs = set()
         self.default_iostandard = None
@@ -1832,6 +1470,9 @@ class Module(object):
 
         # wire_pkey of sources that are not connected to their routing.
         self.unrouted_sources = set()
+
+        # map of source wire pkeys to make_routes.Net
+        self.nets = {}
 
         # Known active pips, tuples of sink and source wire_pkey's.
         # The sink wire_pkey is a net with the source wire_pkey.
@@ -2003,8 +1644,8 @@ class Module(object):
     def disable_drc(self, drc):
         self.disabled_drcs.add(drc)
 
-    def set_net_map(self, net_map):
-        self.wire_pkey_net_map = net_map
+    def set_wire_pkey_net_map(self, wire_to_net: dict):
+        self.wire_pkey_net_map = wire_to_net
 
     def check_for_net_name(self, wire_pkey):
         if wire_pkey not in self.wire_pkey_net_map:
@@ -2107,20 +1748,16 @@ class Module(object):
 
         merge_exclusive_dicts(self.wire_name_net_map, integrated_site['net_map'])
 
-        self.sites.append(site)
+        self.sites[site.tile][site.site.name] = site
 
     def make_routes(self, allow_orphan_sinks):
-        """ Create nets from top level wires, active PIPS, sources and sinks.
+        """
+        Create nets from top level wires, active PIPS, sources and sinks.
 
         Invoke make_routes after all sites and pips have been added.
 
-        allow_orphan_sinks (bool): Controls whether it is an error if a sink
-            has no source.
-
+        allow_orphan_sinks (bool): Suppress error if a sink has no source.
         """
-        self.nets = {}
-
-        self.net_map = defaultdict(lambda: array.array('i'))
 
         for sink_wire_pkey, source_wire_pkey, pip in self.active_pips:
             assert source_wire_pkey not in self.source_to_sink_pip_map, pip
@@ -2129,14 +1766,8 @@ class Module(object):
         # Shorted nets can be treated like an active pip.
         merge_exclusive_dicts(self.source_to_sink_pip_map, self.shorted_nets)
 
-        for sink_wire, src_wire in make_routes(c=self.cursor,
-                                               wire_pkey_to_wire=self.wire_pkey_to_wire,
-                                               unrouted_sinks=self.unrouted_sinks,
-                                               unrouted_sources=self.unrouted_sources,
-                                               allow_orphan_sinks=allow_orphan_sinks,
-                                               nets=self.nets,
-                                               net_map=self.net_map,
-                                               source_to_sink_pip_map=self.source_to_sink_pip_map):
+        for sink_wire, src_wire in make_routes(self.unrouted_sinks, self.unrouted_sources,
+                                               self.nets, self, allow_orphan_sinks):
             self.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 
         self.handle_post_route_cleanup()
@@ -2182,21 +1813,23 @@ class Module(object):
             else:
                 yield f'  wire [{width}:0] {wire};\n'
 
-        for site in self.sites:
-            for bel in site.bels:
-                bel.make_net_map(top=self, net_map=self.wire_name_net_map)
+        for sites in self.sites.values():
+            for site in sites.values():
+                for bel in site.bels:
+                    bel.make_net_map(top=self, net_map=self.wire_name_net_map)
 
         for sink_wire, source_wire in self.wire_assigns.yield_wires():
             self.wire_name_net_map[sink_wire] = flatten_wires(source_wire, self.wire_assigns,
                                                               self.wire_name_net_map)
 
-        for site in self.sites:
-            for bel in sorted(site.bels, key=lambda bel: bel.priority):
-                yield '\n'
-                for line in bel.output_verilog(top=self,
-                                               net_map=self.wire_name_net_map,
-                                               indent='  '):
-                    yield line
+        for sites in self.sites.values():
+            for site in sites.values():
+                for bel in sorted(site.bels, key=lambda bel: bel.priority):
+                    yield '\n'
+                    for line in bel.output_verilog(top=self,
+                                                   net_map=self.wire_name_net_map,
+                                                   indent='  '):
+                        yield line
 
         for lhs, rhs in self.wire_name_net_map.items():
             yield f'  assign {lhs} = {rhs};\n'
@@ -2204,25 +1837,20 @@ class Module(object):
         yield 'endmodule\n'
 
     def output_bel_locations(self):
-        """ Yields lines of tcl that will assign set the location of BELs. """
+        "Yields lines of tcl that will assign set the location of BELs."
         for bel in sorted(self.get_bels(), key=lambda bel: bel.priority):
-            get_cell = "[get_cells *{cell}]".format(cell=bel.get_prefixed_name())
+            get_cell = f"[get_cells *{bel.get_prefixed_name()}]"
 
             if bel.bel is not None:
-                yield """\
-set_property BEL {bel} {get_cell}\n""".format(
-                    bel=bel.bel,
-                    get_cell=get_cell,
-                )
+                yield f"set_property BEL {bel.bel} {get_cell}\n"
 
-            yield """\
-set_property LOC {site} {get_cell}\n""".format(site=bel.site, get_cell=get_cell)
+            yield f"set_property LOC {bel.site} {get_cell}\n"
 
     def output_nets(self):
-        """ Yields lines of tcl that will assign the exact routing path for nets.
+        """ 
+        Yields lines of tcl that will assign the exact routing path for nets.
 
         Invoke output_nets after invoking make_routes.
-
         """
         assert len(self.nets) > 0
 
@@ -2239,13 +1867,8 @@ set_property LOC {site} {get_cell}\n""".format(site=bel.site, get_cell=get_cell)
                     continue
 
                 bel, pin = self.source_bels[net_wire_pkey]
-
-                yield """
-set pin [get_pins *{cell}/{pin}]
-set net [get_nets -of_object $pin]\n""".format(
-                    cell=bel.get_prefixed_name(),
-                    pin=pin,
-                )
+                cell = bel.get_prefixed_name()
+                yield f"set pin [get_pins *{cell}/{pin}]\nset net [get_nets -of_object $pin]\n"
 
             # If the ZERO_NET or ONE_NET is not used, do not emit it.
             fixed_route = list(net.make_fixed_route())
@@ -2298,20 +1921,22 @@ set net [get_nets -of_object $pin]\n""".format(
 
     def get_bels(self):
         """ Yield a list of Bel objects in the module. """
-        for site in self.sites:
-            for bel in site.bels:
-                yield bel
+        for sites in self.sites.values():
+            for site in sites.values():
+                for bel in site.bels:
+                    yield bel
 
     def handle_post_route_cleanup(self):
-        """ Handle post route clean-up. """
-        for site in self.sites:
-            if site.post_route_cleanup is not None:
-                site.post_route_cleanup(self, site)
+        "Handle post route clean-up."
+        for sites in self.sites.values():
+            for site in sites.values():
+                if site.post_route_cleanup is not None:
+                    site.post_route_cleanup(self, site)
 
         prune_antennas(self.nets, self.unrouted_sinks)
 
     def find_sinks_from_source(self, site, site_wire):
-        """ Yields sink wire names from a site wire source. """
+        "Yields sink wire names from a site wire source."
         wire_pkey = site.site_wire_to_wire_pkey[site_wire]
         assert wire_pkey in self.nets
 
@@ -2342,7 +1967,8 @@ set net [get_nets -of_object $pin]\n""".format(
 
     def remove_site(self, site):
         site_idx = None
-        for idx, a_site in enumerate(self.sites):
+        site_gen = (s for sites in self.sites.values() for s in sites.values())
+        for idx, a_site in enumerate(site_gen):
             if site is a_site:
                 assert site_idx is None
                 site_idx = idx
@@ -2378,6 +2004,7 @@ set net [get_nets -of_object $pin]\n""".format(
         self.unrouted_sources.remove(wire_pkey)
         del self.source_bels[wire_pkey]
         self.wires.remove(self.wire_pkey_to_wire[wire_pkey])
+        self.nets.pop(wire_pkey, None)
 
     def remove_sink(self, wire_pkey):
         self.unrouted_sinks.remove(wire_pkey)
@@ -2392,10 +2019,11 @@ set net [get_nets -of_object $pin]\n""".format(
 
         # Checks whether a top level port is connected to any bel
         def is_unconnected_to_bel(port):
-            for site in self.sites:
-                for bel in site.bels:
-                    if port in bel.connections.values():
-                        return False
+            for sites in self.sites.values():
+                for site in sites.values():
+                    for bel in site.bels:
+                        if port in bel.connections.values():
+                            return False
             return True
 
         # Check whether a top level port is used in assign

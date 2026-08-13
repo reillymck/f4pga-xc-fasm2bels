@@ -17,8 +17,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import os
+import functools
 import json
+import os
 
 
 def make_bus(wires):
@@ -128,7 +129,7 @@ def unescape_verilog_name(name):
     'test'
 
     """
-    # TODO: This is pretty terrible. Maybe defer usage of verilog_modeling.escape_verilog_name?
+    # TODO: This is pretty terrible. Maybe defer usage of verilog.primitives calling escape_verilog_name?
     if not name.startswith('\\'):
         return name
     else:
@@ -246,3 +247,52 @@ def make_inverter_path(wire, inverted):
     if inverted:
         return [('site_pip', inv, f'{wire}_B'), ('inverter', inv)]
     return [('site_pip', inv, wire)]
+
+
+@functools.lru_cache(maxsize=None)
+def make_site_pin_map(site_pins):
+    """ Create map of site pin names to tile wire names. """
+    return {site_pin.name: site_pin.wire for site_pin in site_pins}
+
+
+def merge_exclusive_sets(set_a, set_b):
+    """ set_b into set_a after verifying that set_a and set_b are disjoint. """
+    assert set_a.isdisjoint(set_b), (set_a & set_b)
+    set_a |= set_b
+
+
+def merge_exclusive_dicts(dict_a, dict_b):
+    """ dict_b into dict_a after verifying that dict_a and dict_b have disjoint keys. """
+    assert dict_a.keys().isdisjoint(dict_b.keys())
+    dict_a.update(dict_b)
+
+
+def pin_to_wire_and_idx(pin):
+    """ Break pin name into wire name and vector index.
+
+    Arguments
+    ---------
+    pin : str
+        Pin name, with optional vector index.
+
+    Returns
+    -------
+    wire : str
+        Wire name
+    idx : int
+        Vector index
+
+    >>> pin_to_wire_and_idx('A')
+    ('A', None)
+    >>> pin_to_wire_and_idx('A[0]')
+    ('A', 0)
+    >>> pin_to_wire_and_idx('A[1]')
+    ('A', 1)
+
+    """
+    idx = pin.rfind('[')
+    if idx == -1:
+        return (pin, None)
+    else:
+        assert pin[-1] == ']'
+        return (pin[:idx], int(pin[idx + 1:-1]))

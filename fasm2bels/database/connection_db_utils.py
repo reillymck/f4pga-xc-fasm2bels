@@ -78,7 +78,7 @@ def get_named_tile_wires(tile_name):
     Returns a dictionary mapping wire_name -> (wire.pkey, wire.node_pkey) 
     for all wires in the specified tile.
 
-    This gets called by verilog_modeling.Site.integrate_site(). But, the main
+    This gets called by verilog.primitives.Site.integrate_site(). But, the main
     f2b routine pre-sorts features by tile, and then handles all sites in a tile
     at once. Hence the cache size of 1 to avoid refactoring nested function
     calls to manually cache/pass this result to the sites.
@@ -137,46 +137,7 @@ def get_tile_type(tile_name):
     return _c.fetchone()[0]
 
 
-def get_wire_node_pkeys(tile_name, wire):
-    "Get wire pkey and node pkey for the given tile and wire name."
-    _c.execute(
-        """
-        WITH selected_tile(phy_tile_pkey, tile_type_pkey) AS (
-        SELECT
-            pkey,
-            tile_type_pkey
-        FROM
-            phy_tile
-        WHERE
-            name = ?
-        )
-        SELECT
-        wire.pkey, wire.node_pkey
-        FROM
-        wire
-        WHERE
-        wire.phy_tile_pkey = (
-            SELECT
-            selected_tile.phy_tile_pkey
-            FROM
-            selected_tile
-        )
-        AND wire.wire_in_tile_pkey = (
-            SELECT
-            wire_in_tile.pkey
-            FROM
-            wire_in_tile
-            WHERE
-            wire_in_tile.name = ?
-            AND wire_in_tile.phy_tile_type_pkey = (
-                SELECT
-                tile_type_pkey
-                FROM
-                selected_tile
-            )
-        );
-        """, (tile_name, wire))
-
-    results = _c.fetchone()
-    assert results is not None, (tile_name, wire)
-    return WireNodePair(results)
+def get_tile_name_from_wire(wire_pkey):
+    sql = "SELECT name FROM phy_tile WHERE pkey = (SELECT phy_tile_pkey FROM wire WHERE pkey = ?)"
+    _c.execute(sql, (wire_pkey, ))
+    return _c.fetchone()[0]

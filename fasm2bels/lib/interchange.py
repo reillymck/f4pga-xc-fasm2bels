@@ -27,6 +27,7 @@ from ..models.utils import make_bus, flatten_wires, unescape_verilog_name
 
 
 class PhysicalBelPinWithDirection(PhysicalBelPin):
+
     def __init__(self, site, bel, pin, direction):
         super().__init__(site, bel, pin)
 
@@ -51,6 +52,7 @@ class PhysicalBelPinWithDirection(PhysicalBelPin):
 
 
 class PhysicalPipForStitching(PhysicalPip):
+
     def nodes(self, cursor, site_type_pins):
         cursor.execute("""SELECT pkey FROM phy_tile WHERE name = ?;""", (self.tile, ))
         (phy_tile_pkey, ) = cursor.fetchone()
@@ -80,6 +82,7 @@ AND
 
 
 class PhysicalSitePipForStitching(PhysicalSitePip):
+
     def nodes(self, cursor, site_type_pins):
         return []
 
@@ -88,6 +91,7 @@ class PhysicalSitePipForStitching(PhysicalSitePip):
 
 
 class PhysicalSitePinForStitching(PhysicalSitePin):
+
     def nodes(self, cursor, site_type_pins):
         cursor.execute(
             """
@@ -108,8 +112,8 @@ AND
         """, (self.site, site_type_pins[self.site, self.pin]))
 
         results = cursor.fetchall()
-        assert len(results) == 1, (results, self.site, self.pin,
-                                   site_type_pins[self.site, self.pin])
+        assert len(results) == 1, (results, self.site, self.pin, site_type_pins[self.site,
+                                                                                self.pin])
         return [results[0][0]]
 
     def is_root(self):
@@ -199,8 +203,11 @@ def add_site_routing_children(site, parent_obj, parent_key, site_routing, invert
 
                         # Continue to descend, but no more inverted root.
                         # There should be no double site inverters (hopefully?)
-                        add_site_routing_children(
-                            site, obj, child2, site_routing, inverted_root=None)
+                        add_site_routing_children(site,
+                                                  obj,
+                                                  child2,
+                                                  site_routing,
+                                                  inverted_root=None)
                 else:
                     add_site_routing_children(site, parent_obj, child, site_routing, inverted_root)
             else:
@@ -439,13 +446,12 @@ def attach_from_parents(node_cache, id_to_idx, parents, visited):
 
     stitched_stubs = set()
     for parent in parents:
-        attach_candidates(
-            node_cache=node_cache,
-            id_to_idx=id_to_idx,
-            stitched_stubs=stitched_stubs,
-            objs_to_attach=objs_to_attach,
-            route_branch=parent,
-            visited=visited)
+        attach_candidates(node_cache=node_cache,
+                          id_to_idx=id_to_idx,
+                          stitched_stubs=stitched_stubs,
+                          objs_to_attach=objs_to_attach,
+                          route_branch=parent,
+                          visited=visited)
 
     for branch_id, child_id in objs_to_attach:
         # The branch_id should not be in the id_to_idx map, because it should
@@ -605,9 +611,10 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
                 top_cell.add_net(name='{}[{}]'.format(wire, idx))
 
     # Update/create wire_name_net_map from the BELs.
-    for site in top.sites:
-        for bel in site.bels:
-            bel.make_net_map(top=top, net_map=top.wire_name_net_map)
+    for sites in top.sites.values():
+        for site in sites.values():
+            for bel in site.bels:
+                bel.make_net_map(top=top, net_map=top.wire_name_net_map)
 
     for sink_wire, source_wire in top.wire_assigns.yield_wires():
         net_name = flatten_wires(source_wire, top.wire_assigns, top.wire_name_net_map)
@@ -621,22 +628,23 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
     hdi_primitives_cells = {}
 
     # Create cells instances from each bel in the design.
-    for site in top.sites:
-        for bel in sorted(site.bels, key=lambda bel: bel.priority):
-            bel.output_interchange(
-                top_cell=top_cell,
-                top=top,
-                net_map=top.wire_name_net_map,
-                constant_nets=constant_nets,
-            )
+    for sites in top.sites.values():
+        for site in sites.values():
+            for bel in sorted(site.bels, key=lambda bel: bel.priority):
+                bel.output_interchange(
+                    top_cell=top_cell,
+                    top=top,
+                    net_map=top.wire_name_net_map,
+                    constant_nets=constant_nets,
+                )
 
-            if bel.parent_cell is not None:
-                continue
+                if bel.parent_cell is not None:
+                    continue
 
-            if bel.module not in hdi_primitives_cells:
-                hdi_primitives_cells[bel.module] = []
+                if bel.module not in hdi_primitives_cells:
+                    hdi_primitives_cells[bel.module] = []
 
-            hdi_primitives_cells[bel.module].append(bel)
+                hdi_primitives_cells[bel.module].append(bel)
 
     # Add top level cell to the work cell library.
     work.add_cell(top_cell)
@@ -738,56 +746,35 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
     # Convert sites and bels into placement directives and physical nets.
     net_stubs = {}
     sub_cell_nets = {}
-    for site in top.sites:
-        physical_netlist.add_site_instance(site.site.name, site.site_type())
+    for sites in top.sites.values():
+        for site in sites.values():
+            physical_netlist.add_site_instance(site.site.name, site.site_type())
 
-        for bel in site.bels:
-            if bel.site is None or (bel.bel is None and len(bel.physical_bels) == 0):
-                continue
+            for bel in site.bels:
+                if bel.site is None or (bel.bel is None and len(bel.physical_bels) == 0):
+                    continue
 
-            cell_instance = unescape_verilog_name(bel.get_cell(top))
+                cell_instance = unescape_verilog_name(bel.get_cell(top))
 
-            # bel.physical_bels is used to represent a transformation that
-            # happens from the library cell (e.g. LUT6_2) into lower
-            # primatives (LUT6_2 -> (LUT6, LUT5)).
-            #
-            # Rather than implement generic transformation support, for now
-            # models implement the transformation by adding physical bels to
-            # generate the correct placement constraints.
-            #
-            # TODO: Revisit this in the future?
-            if len(bel.physical_bels) == 0:
-                # Straight forward case, 1 logical Cell -> 1 physical Bel
-                placement = Placement(
-                    cell_type=bel.module,
-                    cell_name=cell_instance,
-                    site=bel.site,
-                    bel=bel.bel,
-                )
-
-                for (bel_name, bel_pin), cell_pin in bel.bel_pins_to_cell_pins.items():
-                    placement.add_bel_pin_to_cell_pin(
-                        bel_pin=bel_pin,
-                        cell_pin=cell_pin,
-                        bel=bel_name,
-                    )
-
-                physical_netlist.placements.append(placement)
-            else:
-                # Transformation cases, create a placement constraint for
-                # each bel in the physical_bels list.
+                # bel.physical_bels is used to represent a transformation that
+                # happens from the library cell (e.g. LUT6_2) into lower
+                # primatives (LUT6_2 -> (LUT6, LUT5)).
                 #
-                # These represent a cell within the primative, hence the "/"
-                # when constructing the cell name.
-                for phys_bel in bel.physical_bels:
+                # Rather than implement generic transformation support, for now
+                # models implement the transformation by adding physical bels to
+                # generate the correct placement constraints.
+                #
+                # TODO: Revisit this in the future?
+                if len(bel.physical_bels) == 0:
+                    # Straight forward case, 1 logical Cell -> 1 physical Bel
                     placement = Placement(
-                        cell_type=phys_bel.module,
-                        cell_name=cell_instance + '/' + phys_bel.name,
+                        cell_type=bel.module,
+                        cell_name=cell_instance,
                         site=bel.site,
-                        bel=phys_bel.bel,
+                        bel=bel.bel,
                     )
 
-                    for (bel_name, bel_pin), cell_pin in phys_bel.bel_pins_to_cell_pins.items():
+                    for (bel_name, bel_pin), cell_pin in bel.bel_pins_to_cell_pins.items():
                         placement.add_bel_pin_to_cell_pin(
                             bel_pin=bel_pin,
                             cell_pin=cell_pin,
@@ -795,29 +782,50 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
                         )
 
                     physical_netlist.placements.append(placement)
+                else:
+                    # Transformation cases, create a placement constraint for
+                    # each bel in the physical_bels list.
+                    #
+                    # These represent a cell within the primative, hence the "/"
+                    # when constructing the cell name.
+                    for phys_bel in bel.physical_bels:
+                        placement = Placement(
+                            cell_type=phys_bel.module,
+                            cell_name=cell_instance + '/' + phys_bel.name,
+                            site=bel.site,
+                            bel=phys_bel.bel,
+                        )
 
-        # Convert site routing to PhysicalNetlist objects (PhysicalBelPin,
-        # PhysicalSitePin, PhysicalSitePip).
-        #
-        # Note: Calling output_site_routing must be done before
-        # output_interchange_nets to ensure that Bel.final_net_names gets
-        # populated, as that is computed during Site.output_site_routing.
-        new_nets = site.output_site_routing(
-            top=top,
-            parent_cell=top_cell,
-            net_map=top.wire_name_net_map,
-            constant_nets=constant_nets,
-            sub_cell_nets=sub_cell_nets)
+                        for (bel_name, bel_pin), cell_pin in phys_bel.bel_pins_to_cell_pins.items():
+                            placement.add_bel_pin_to_cell_pin(
+                                bel_pin=bel_pin,
+                                cell_pin=cell_pin,
+                                bel=bel_name,
+                            )
 
-        for site_pin, site_type_pin in site.site_type_pins.items():
-            site_type_pins[site.site.name, site_pin] = site_type_pin
+                        physical_netlist.placements.append(placement)
 
-        # Extend net stubs with the site routing.
-        for net_name in new_nets:
-            if net_name not in net_stubs:
-                net_stubs[net_name] = []
+            # Convert site routing to PhysicalNetlist objects (PhysicalBelPin,
+            # PhysicalSitePin, PhysicalSitePip).
+            #
+            # Note: Calling output_site_routing must be done before
+            # output_interchange_nets to ensure that Bel.final_net_names gets
+            # populated, as that is computed during Site.output_site_routing.
+            new_nets = site.output_site_routing(top=top,
+                                                parent_cell=top_cell,
+                                                net_map=top.wire_name_net_map,
+                                                constant_nets=constant_nets,
+                                                sub_cell_nets=sub_cell_nets)
 
-            net_stubs[net_name].extend(new_nets[net_name])
+            for site_pin, site_type_pin in site.site_type_pins.items():
+                site_type_pins[site.site.name, site_pin] = site_type_pin
+
+            # Extend net stubs with the site routing.
+            for net_name in new_nets:
+                if net_name not in net_stubs:
+                    net_stubs[net_name] = []
+
+                net_stubs[net_name].extend(new_nets[net_name])
 
     # Convert top level routing nets to pip lists and to relevant nets
     for net_name, pips in top.output_interchange_nets(constant_nets=constant_nets):
@@ -843,11 +851,11 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
         stubs = net_stubs[net_name]
         sources, stubs = stitch_stubs(net_stubs[net_name], cursor, site_type_pins)
 
-        physical_netlist.add_physical_net(
-            net_name=sub_cell_nets.get(net_name, net_name),
-            sources=sources,
-            stubs=stubs,
-            net_type=net_to_type.get(net_name, PhysicalNetType.Signal))
+        physical_netlist.add_physical_net(net_name=sub_cell_nets.get(net_name, net_name),
+                                          sources=sources,
+                                          stubs=stubs,
+                                          net_type=net_to_type.get(net_name,
+                                                                   PhysicalNetType.Signal))
 
     phys_netlist_capnp = physical_netlist.convert_to_capnp(interchange)
     write_capnp_file(phys_netlist_capnp, f_physical)

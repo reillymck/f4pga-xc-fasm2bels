@@ -19,7 +19,7 @@
 
 from collections import defaultdict
 
-from .verilog_modeling import Site, Bel
+from .verilog.primitives import Site, Bel
 
 
 def process_idelayctrl(top, tile):
@@ -112,8 +112,8 @@ def process_hclk_ioi3(conn, top, tile, features):
             iobank = top.find_iobank(tile.split('_')[-1])
 
             top.add_extra_tcl_line(
-                'set_property INTERNAL_VREF 0.{VREF} [get_iobanks {iobank}]'.format(
-                    VREF=value, iobank=iobank))
+                'set_property INTERNAL_VREF 0.{VREF} [get_iobanks {iobank}]'.format(VREF=value,
+                                                                                    iobank=iobank))
 
     for bufr, bufr_features in bufrs.items():
         process_bufr(top, tile, bufr, bufr_features)

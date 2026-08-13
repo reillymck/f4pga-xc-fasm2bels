@@ -17,7 +17,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog_modeling import Bel, Site
+from .verilog.primitives import Bel, Site
 from .utils import make_inverter_path
 
 # =============================================================================

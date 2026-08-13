@@ -17,14 +17,49 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import array
-from collections import defaultdict
 import re
 
 from ..database.connection_db_utils import get_node_pkey
-from .verilog_modeling import Bel, Site, make_site_pin_map
-from .utils import make_inverter_path
+from .verilog.primitives import Bel, Site
+from .utils import make_inverter_path, make_site_pin_map
 from fasm2bels.make_routes import make_routes, ZERO_NET, ONE_NET
+
+
+def interpreter(local=None):
+    """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
+    import atexit
+    import code
+    import os
+    import readline
+    import rlcompleter
+    if local is None:
+        local = globals().copy()
+    else:
+        local.update(globals())
+
+    completer = rlcompleter.Completer(local)
+
+    # Enable tab completion
+    # Define the history file path
+    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
+
+    # Read existing history if available
+    try:
+        readline.read_history_file(history_file)
+    except FileNotFoundError:
+        pass
+
+    # Set the maximum number of lines in the history file
+    readline.set_history_length(50)
+
+    # Register a function to write the history on exit
+    atexit.register(readline.write_history_file, history_file)
+
+    # Enable tab completion
+    readline.set_completer(completer.complete)
+    readline.parse_and_bind("tab: complete")
+    code.interact(local=local)
+
 
 BUFHCE_RE = re.compile('BUFHCE_X([0-9]+)Y([0-9]+)')
 
@@ -34,7 +69,7 @@ def get_bufg_site(db, grid, tile, generic_site):
     if '_TOP_' in tile:
         y += 16
 
-    site_name = 'BUFGCTRL_X0Y{}'.format(y)
+    site_name = f'BUFGCTRL_X0Y{y}'
 
     gridinfo = grid.gridinfo_at_tilename(tile)
 
@@ -129,9 +164,7 @@ def process_bufg(conn, top, tile, features):
 
 
 def cleanup_hrow(top, site):
-    """
-    Cleans-up BUFHCE if one is configured as pass-thru
-    """
+    "Cleans-up BUFHCE if one is configured as pass-thru"
 
     # Check if we have a BUFHCE
     bel = site.maybe_get_bel("BUFHCE")
@@ -147,6 +180,36 @@ def cleanup_hrow(top, site):
     if not (source in [0, 1] and (source ^ inv_ce) == 1):
         return
 
+    # Get source of BUFHCE input before we remove it from top
+    bufhce_i_wire_pkey = site.site_wire_to_wire_pkey['I']
+    bufhce_i_wire_name = top.wire_pkey_to_wire[bufhce_i_wire_pkey]
+    driver_name = top.wire_assigns.find_sources_from_sink(bufhce_i_wire_name)
+    assert driver_name, ("No source found for BUFHCE input", bufhce_i_wire_pkey)
+    # More than one source currently possible since site cleanup order is non-deterministic.
+    # TODO: either support multiple sources or cleanup brams/dsps, etc. before BUFHCEs.
+    assert len(driver_name) == 1, ("Multiple sources found for BUFHCE input", bufhce_i_wire_pkey,
+                                   driver_name)
+    driver_name = driver_name.pop()
+    idx = driver_name.find('Y')
+    idx = driver_name.find('_', idx)
+    driver_tile, driver_name = driver_name[:idx], driver_name[idx + 1:]
+    idx = driver_name.rfind('_')
+    driver_site = driver_name[:idx]
+    driver_name = driver_name[idx + 1:]
+    assert driver_tile in top.sites  # top.sites is a defaultdict that will auto-add keys
+    clk_source = top.sites[driver_tile][driver_site].site_wire_to_wire_pkey[driver_name]
+
+    bufhce_i_net = top.nets[clk_source]
+
+    # Identify the clock source that drives the BUFHCE, store its pkey
+    # for clk_source, bufhce_i_net in top.nets.items():
+    #     if bufhce_i_wire_pkey in bufhce_i_net.route_wire_pkeys:
+    #         break
+    # else:
+    #     raise AssertionError("No source found for BUFHCE input", bufhce_i_wire_pkey)
+
+    # if clk_source != driver_pkey:
+    #     interpreter(locals())
     # Prune site routing
     site.prune_site_routing(('site_pin', 'I'))
     site.prune_site_routing(('site_pin', 'CE'))
@@ -169,32 +232,19 @@ def cleanup_hrow(top, site):
         ('site_pin', 'O'),
     ])
 
-    # Get wire pkeys
-    bufhce_i_wire_pkey = site.site_wire_to_wire_pkey['I']
-    bufhce_o_wire_pkey = site.site_wire_to_wire_pkey['O']
-
     # Identify all sinks driven by the BUFHCE, store their wire pkeys
+    bufhce_o_wire_pkey = site.site_wire_to_wire_pkey['O']
     bufhce_o_net = top.nets[bufhce_o_wire_pkey]
     clk_sinks = [(wire_pkey, get_node_pkey(wire_pkey))
                  for wire_pkey in bufhce_o_net.route_wire_pkeys
                  if wire_pkey not in top.nets and wire_pkey in top.wire_pkey_to_wire
                  and top.wire_pkey_to_wire[wire_pkey] in top.wires]
 
-    # Identify the clock source that drives the BUFHCE, store its pkey
-    clk_source = top.net_map.get(bufhce_i_wire_pkey)
-    if not clk_source:
-        raise AssertionError("No source found for BUFHCE input", bufhce_i_wire_pkey)
-
-    clk_source = clk_source.pop()
-
-    bufhce_i_net = top.nets[clk_source]
-
     # Get other sinks that are driven by the same source as the BUFHCE
     # and store them
     other_clk_sinks = [(w, get_node_pkey(w)) for w in bufhce_i_net.route_wire_pkeys
                        if w not in top.nets and w != bufhce_i_wire_pkey
                        and w in top.wire_pkey_to_wire and top.wire_pkey_to_wire[w] in top.wires]
-
     # Identify the pip that bypasses the BUFHCE
     site_pin_map = make_site_pin_map(frozenset(site.site.site_pins))
     pip = f"{site.tile}.{site_pin_map['O']}.{site_pin_map['I']}"
@@ -211,17 +261,9 @@ def cleanup_hrow(top, site):
     # Re-route the clock signal having the BUFHCE shorted. This will
     # create new net(s)
     nets = {}
-    net_map = defaultdict(lambda: array.array('i'))
-
-    for sink_wire, src_wire in make_routes(c=top.cursor,
-                                           wire_pkey_to_wire=top.wire_pkey_to_wire,
-                                           unrouted_sinks=clk_sinks + other_clk_sinks,
-                                           unrouted_sources=[(clk_source, get_node_pkey(clk_source))
-                                                             ],
-                                           allow_orphan_sinks=False,
-                                           nets=nets,
-                                           net_map=net_map,
-                                           source_to_sink_pip_map=top.source_to_sink_pip_map):
+    clk_source = [(clk_source, bufhce_i_net.source_node_pkey)]
+    sinks = clk_sinks + other_clk_sinks
+    for sink_wire, src_wire in make_routes(sinks, clk_source, nets, top):
         top.wire_assigns.remove_sink(sink_wire)
         top.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 
@@ -234,13 +276,13 @@ def cleanup_hrow(top, site):
 
     # Merge new nets and net_map
     top.nets.update(nets)
-    top.net_map.update(net_map)
 
     # Remove BUFHCE wires as they are not used anymore
     bufhce_i_wire_name = top.wire_pkey_to_wire.get(bufhce_i_wire_pkey, None)
-    bufhce_o_wire_name = top.wire_pkey_to_wire.get(bufhce_o_wire_pkey, None)
     if bufhce_i_wire_name in top.wires:
         top.wires.discard(bufhce_i_wire_name)
+
+    bufhce_o_wire_name = top.wire_pkey_to_wire.get(bufhce_o_wire_pkey, None)
     if bufhce_o_wire_name in top.wires:
         top.wires.discard(bufhce_o_wire_name)
 

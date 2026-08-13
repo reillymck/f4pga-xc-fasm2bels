@@ -18,7 +18,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import fasm
-from .verilog_modeling import Bel, Site
+from .verilog.primitives import Bel, Site
 from .utils import make_inverter_path
 
 # =============================================================================
@@ -37,15 +37,15 @@ def check_cascaded_inputs_usage(top, site, dsp_bel):
     zmux_pcin_opmode = [1, 0, 0]
 
     dsp_in_use = all(
-        top.find_source_from_sink(site, f"OPMODE[{i+4}]") ^ int(
-            dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == zmux_pcin_opmode[i]
+        top.find_source_from_sink(site, f"OPMODE[{i+4}]")
+        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == zmux_pcin_opmode[i]
         for i in range(3))
 
     shift_pcin_opmode = [1, 0, 1]
 
     dsp_in_use = all(
-        top.find_source_from_sink(site, f"OPMODE[{i+4}]") ^ int(
-            dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == shift_pcin_opmode[i]
+        top.find_source_from_sink(site, f"OPMODE[{i+4}]")
+        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == shift_pcin_opmode[i]
         for i in range(3))
 
     # Refer table 2-11 in ug479_7Series_DSP48E1 manual
@@ -72,8 +72,8 @@ def check_cascaded_inputs_usage(top, site, dsp_bel):
     macc_opmode = [0, 0, 0, 1, 0, 0, 1]
 
     dsp_in_use = all(
-        top.find_source_from_sink(site, f"OPMODE[{i}]") ^ int(
-            dsp_bel.parameters["IS_OPMODE_INVERTED"][-7 + i]) == macc_opmode[i] for i in range(7))
+        top.find_source_from_sink(site, f"OPMODE[{i}]")
+        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-7 + i]) == macc_opmode[i] for i in range(7))
     return dsp_in_use
 
 
@@ -110,8 +110,9 @@ def cleanup_dsp(top, site):
 
     # Check if cascaded outputs are used by checking if adjacent sites are using the cascaded inputs.
     # If this site's Y-coordinate is even, check the adjacent site in the same tile. If not, check the adjacent site in the neighbouring tile.
+    tile_sites = top.sites[site.tile]
     if site.site.y % 2 == 0:
-        for site_obj in top.sites:
+        for site_obj in tile_sites.values():
             if site_obj.tile == site.tile and site_obj.site.y == site.site.y + 1:
                 dsp_bel = site_obj.maybe_get_bel("DSP48E1")
                 if dsp_bel is not None:
@@ -119,15 +120,15 @@ def cleanup_dsp(top, site):
 
                 break
     else:
-        for site_obj in top.sites:
-            next_tile = site.tile
+        next_tile = site.tile
+        for site_obj in tile_sites.values():
             if site.tile[-2].isnumeric():
                 cur_Y = int(site.tile[-2:-1])
             else:
                 cur_Y = int(site.tile[-1])
             next_Y = str(cur_Y + 5)
             next_tile = next_tile[:next_tile.find("Y") + 1] + next_Y
-            if site_obj.tile == next_tile and site_obj.site.y == site.site.y + 1:
+            if site_obj.site.y == site.site.y + 1:
                 dsp_bel = site_obj.maybe_get_bel("DSP48E1")
                 if dsp_bel is not None:
                     dsp_in_use = check_cascaded_inputs_usage(top, site, dsp_bel)

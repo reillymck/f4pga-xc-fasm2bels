@@ -59,7 +59,7 @@ if TRACEMEM:
 
 from .net_map import create_net_list
 
-from .models.verilog_modeling import Module
+from .models.verilog.primitives import Module
 from .models.cmt_models import process_cmt_upper_t, process_cmt_lower_b
 from .models.bram_models import process_bram
 from .models.cfg_models import insert_usr_access
@@ -77,7 +77,8 @@ from .models.dsp_models import process_dsp
 from .database.create_channels import create_channels
 from .database.connection_database_cache import DatabaseCache
 from .database.connection_db_utils import (get_tile_type, init_utils, get_tile_wires,
-                                           get_wire_in_tile_pkey, get_tile_type_pkey)
+                                           get_wire_in_tile_pkey, get_tile_type_pkey,
+                                           get_named_tile_wires)
 from .database.verify_db import verify_db
 
 from .lib.parse_pcf import parse_simple_pcf
@@ -545,9 +546,9 @@ def main():
 
                 grid_map[(vpr_x, vpr_y)].append((can_x, can_y))
 
-        net_map = load_net_list(conn, args.vpr_capnp_schema_dir, args.rr_graph, args.route_file,
-                                grid_map)
-        top.set_net_map(net_map)
+        wire_to_net_map = load_net_list(conn, args.vpr_capnp_schema_dir, args.rr_graph,
+                                        args.route_file, grid_map)
+        top.set_net_map(wire_to_net_map)
 
     ####################### Begin Fasm2bels Processing ########################
     tiles = defaultdict(list)
@@ -578,8 +579,9 @@ def main():
 
     get_wire_in_tile_pkey.cache_clear()  # not much cache overlap going forward
     get_tile_type_pkey.cache_clear()  # not used beyond this point
+    get_named_tile_wires.cache_clear()  # not used beyond this point
 
-    top.make_routes(allow_orphan_sinks=args.allow_orphan_sinks)
+    top.make_routes(args.allow_orphan_sinks)
 
     if args.prune_unconnected_ports:
         top.prune_unconnected_ports()

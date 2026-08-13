@@ -18,7 +18,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from ..lib.utils import eprint
-from .verilog_modeling import Bel, Site
+from .verilog.primitives import Bel, Site
 
 # Mapping of IOB type to its IO ports
 IOB_PORTS = {
@@ -383,13 +383,12 @@ def process_single_ended_iob(top, iob):
 
         # Note this looks weird, but the BEL pin is O, and the site wire is
         # called I, so it is in fact correct.
-        site.add_source(
-            bel,
-            cell_pin='O',
-            source_site_pin='I',
-            bel_name=bel.bel,
-            bel_pin='OUT',
-            site_pips=[('site_pip', 'IUSED', '0')])
+        site.add_source(bel,
+                        cell_pin='O',
+                        source_site_pin='I',
+                        bel_name=bel.bel,
+                        bel_pin='OUT',
+                        site_pips=[('site_pip', 'IUSED', '0')])
 
         site.add_bel(bel, name="IBUF")
 
@@ -418,25 +417,23 @@ def process_single_ended_iob(top, iob):
 
         # Note this looks weird, but the BEL pin is O, and the site wire is
         # called I, so it is in fact correct.
-        site.add_source(
-            bel,
-            cell_pin='O',
-            source_site_pin='I',
-            bel_name='INBUF_EN',
-            bel_pin='OUT',
-            site_pips=[('site_pip', 'IUSED', '0')])
+        site.add_source(bel,
+                        cell_pin='O',
+                        source_site_pin='I',
+                        bel_name='INBUF_EN',
+                        bel_pin='OUT',
+                        site_pips=[('site_pip', 'IUSED', '0')])
 
         site.add_sink(bel, 'T', 'T', 'OUTBUF', 'TRI', site_pips=[('site_pip', 'TUSED', '0')])
 
         # Note this looks weird, but the BEL pin is I, and the site wire is
         # called O, so it is in fact correct.
-        site.add_sink(
-            bel,
-            cell_pin='I',
-            sink_site_pin='O',
-            bel_name='OUTBUF',
-            bel_pin='IN',
-            site_pips=[('site_pip', 'OUSED', '0')])
+        site.add_sink(bel,
+                      cell_pin='I',
+                      sink_site_pin='O',
+                      bel_name='OUTBUF',
+                      bel_pin='IN',
+                      site_pips=[('site_pip', 'OUSED', '0')])
 
         slew = "FAST" if site.has_feature_containing("SLEW.FAST") else "SLOW"
         append_obuf_iostandard_params(top, site, bel, iostd_out, slew, in_term)
@@ -470,13 +467,12 @@ def process_single_ended_iob(top, iob):
 
         # Note this looks weird, but the BEL pin is I, and the site wire
         # is called O, so it is in fact correct.
-        site.add_sink(
-            bel,
-            cell_pin='I',
-            sink_site_pin='O',
-            bel_name=bel.bel,
-            bel_pin='IN',
-            site_pips=[('site_pip', 'OUSED', '0')])
+        site.add_sink(bel,
+                      cell_pin='I',
+                      sink_site_pin='O',
+                      bel_name=bel.bel,
+                      bel_pin='IN',
+                      site_pips=[('site_pip', 'OUSED', '0')])
 
         site.add_sink(bel, 'T', 'T', bel.bel, 'TRI', site_pips=[('site_pip', 'TUSED', '0')])
 
@@ -558,14 +554,14 @@ def cleanup_single_ended_iob(top, site):
     )
 
     # Find the OLOGIC site of the IOI3 tile
-    for s in top.sites:
-        if s.tile == ioi_tile_name:
-            if s.site.type == "OLOGICE3":
-                if (s.site.x, s.site.y) == ioi_site_xy:
-                    ioi_site = s
-                    break
+    tile_sites = top.sites[ioi_tile_name]
+    for s in tile_sites.values():
+        if s.site.type == "OLOGICE3":
+            if (s.site.x, s.site.y) == ioi_site_xy:
+                ioi_site = s
+                break
     else:
-        assert False, "No IOI site found for the IOB site '{}'".format(site.site.name)
+        assert False, f"No IOI site found for the IOB site '{site.site.name}'"
 
     # Check whether we have pure inversion of the T signal
     if ioi_site.has_feature("OSERDES.DATA_RATE_TQ.BUF"):
@@ -662,22 +658,23 @@ def process_differential_iob(top, iob, in_diff, out_diff):
             bel.connections['IO'] = top_wire_p
 
             # For IOBUFDS add the O pin
-            site_m.add_source(
-                bel, cell_pin='O', source_site_pin='I', bel_name='INBUF_EN', bel_pin='OUT')
-            site_m.add_sink(
-                bel,
-                cell_pin='DIFFI_IN',
-                sink_site_pin='DIFFI_IN',
-                bel_name='INBUF_EN',
-                bel_pin='DIFFI_IN')
+            site_m.add_source(bel,
+                              cell_pin='O',
+                              source_site_pin='I',
+                              bel_name='INBUF_EN',
+                              bel_pin='OUT')
+            site_m.add_sink(bel,
+                            cell_pin='DIFFI_IN',
+                            sink_site_pin='DIFFI_IN',
+                            bel_name='INBUF_EN',
+                            bel_pin='DIFFI_IN')
             bel.physical_net_names['INBUF_EN', 'DIFFI_IN'] = 'OBUFTDS/OB'
 
-            site_s.add_source(
-                bel_s,
-                cell_pin='PADOUT',
-                source_site_pin='PADOUT',
-                bel_name='OUTBUF',
-                bel_pin='OUT')
+            site_s.add_source(bel_s,
+                              cell_pin='PADOUT',
+                              source_site_pin='PADOUT',
+                              bel_name='OUTBUF',
+                              bel_pin='OUT')
             bel_s.physical_net_names['OUTBUF', 'OUT'] = 'OBUFTDS/OB'
 
             top.add_active_pip(f'{s_tile_name}.IOB_DIFFI_IN0.IOB_PADOUT1',
@@ -732,36 +729,33 @@ def process_differential_iob(top, iob, in_diff, out_diff):
 
         # Note this looks weird, but the BEL pin is I, and the site wire
         # is called O, so it is in fact correct.
-        site_m.add_sink(
-            bel,
-            cell_pin='I',
-            sink_site_pin='O',
-            bel_name='OUTBUF',
-            bel_pin='IN',
-            site_pips=[
-                ('site_pip', 'OUSED', '0'),
-            ])
+        site_m.add_sink(bel,
+                        cell_pin='I',
+                        sink_site_pin='O',
+                        bel_name='OUTBUF',
+                        bel_pin='IN',
+                        site_pips=[
+                            ('site_pip', 'OUSED', '0'),
+                        ])
 
-        site_m.add_sink(
-            bel,
-            cell_pin='T',
-            sink_site_pin='T',
-            bel_name='OUTBUF',
-            bel_pin='TRI',
-            site_pips=[
-                ('site_pip', 'TUSED', '0'),
-            ])
+        site_m.add_sink(bel,
+                        cell_pin='T',
+                        sink_site_pin='T',
+                        bel_name='OUTBUF',
+                        bel_pin='TRI',
+                        site_pips=[
+                            ('site_pip', 'TUSED', '0'),
+                        ])
 
         site_s.add_sink(bel_s, cell_pin='I', sink_site_pin='O_IN', bel_name='O_ININV', bel_pin='IN')
-        site_s.add_sink(
-            bel_s,
-            cell_pin='T',
-            sink_site_pin='T_IN',
-            bel_name='OUTBUF',
-            bel_pin='TRI',
-            site_pips=[
-                ('site_pip', 'TINMUX', '1'),
-            ])
+        site_s.add_sink(bel_s,
+                        cell_pin='T',
+                        sink_site_pin='T_IN',
+                        bel_name='OUTBUF',
+                        bel_pin='TRI',
+                        site_pips=[
+                            ('site_pip', 'TINMUX', '1'),
+                        ])
 
         # Tell M site to output T and O to the S site.
 
@@ -843,10 +837,11 @@ def process_iobs(conn, top, tile, features):
 def ibufs_append_iostandard_params(top):
     """ Appends IOSTANDARD parameter to all IBUFs in the design. """
 
-    for site in top.sites:
-        if not site.is_input():
-            continue
-        if not site.bels:
-            continue
+    for sites in top.sites.values():
+        for site in sites.values():
+            if not site.is_input():
+                continue
+            if not site.bels:
+                continue
 
-        append_ibuf_iostandard_params(top, site)
+            append_ibuf_iostandard_params(top, site)

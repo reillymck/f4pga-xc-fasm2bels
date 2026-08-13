@@ -17,7 +17,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog_modeling import Site, Bel
+from .verilog.primitives import Site, Bel
 from .utils import make_inverter_path
 
 # =============================================================================
@@ -85,8 +85,8 @@ def cleanup_ilogic(top, site):
 
                 # Add inverting path to site routing
                 site.link_site_routing([('bel_pin', 'CLKB', 'CLKB', 'site_source')] +
-                                       make_inverter_path('CLKB', True) + [('bel_pin', 'IFF', 'CKB',
-                                                                            'input')])
+                                       make_inverter_path('CLKB', True) +
+                                       [('bel_pin', 'IFF', 'CKB', 'input')])
 
     # Check if we have an ODDR for OQ/TQ
     for oddr in ["ODDR_OQ", "ODDR_TQ"]:
@@ -177,14 +177,12 @@ def process_idelay(top, features):
         bel.add_unconnected_port('CNTVALUEOUT', 5, direction="output")
 
         for i in range(5):
-            bel.map_bel_pin_to_cell_pin(
-                bel_name=bel.bel,
-                bel_pin='CNTVALUEIN{}'.format(i),
-                cell_pin='CNTVALUEIN[{}]'.format(i))
-            bel.map_bel_pin_to_cell_pin(
-                bel_name=bel.bel,
-                bel_pin='CNTVALUEOUT{}'.format(i),
-                cell_pin='CNTVALUEOUT[{}]'.format(i))
+            bel.map_bel_pin_to_cell_pin(bel_name=bel.bel,
+                                        bel_pin='CNTVALUEIN{}'.format(i),
+                                        cell_pin='CNTVALUEIN[{}]'.format(i))
+            bel.map_bel_pin_to_cell_pin(bel_name=bel.bel,
+                                        bel_pin='CNTVALUEOUT{}'.format(i),
+                                        cell_pin='CNTVALUEOUT[{}]'.format(i))
 
         site.add_bel(bel)
 
@@ -246,20 +244,18 @@ def process_iserdes(top, site, idelay_site=None):
         bel.parameters['IS_CLK_INVERTED'] = 1
         bel.parameters['IS_CLKB_INVERTED'] = 0
 
-    site.add_sink(
-        bel,
-        'CLK',
-        'CLK',
-        bel.bel,
-        'CLK',
-        site_pips=make_inverter_path('CLK', bel.parameters['IS_CLK_INVERTED']))
-    site.add_sink(
-        bel,
-        'CLKB',
-        'CLKB',
-        bel.bel,
-        'CLKB',
-        site_pips=make_inverter_path('CLKB', bel.parameters['IS_CLKB_INVERTED']))
+    site.add_sink(bel,
+                  'CLK',
+                  'CLK',
+                  bel.bel,
+                  'CLK',
+                  site_pips=make_inverter_path('CLK', bel.parameters['IS_CLK_INVERTED']))
+    site.add_sink(bel,
+                  'CLKB',
+                  'CLKB',
+                  bel.bel,
+                  'CLKB',
+                  site_pips=make_inverter_path('CLKB', bel.parameters['IS_CLKB_INVERTED']))
     site.add_sink(bel, 'CLKDIV', 'CLKDIV', bel.bel, 'CLKDIV')
 
     site.add_sink(bel, 'RST', 'SR', bel.bel, 'RST', sink_site_type_pin='RST')
@@ -297,13 +293,12 @@ def process_iserdes(top, site, idelay_site=None):
         bel.add_unconnected_port('D', None, direction="input")
         bel.map_bel_pin_to_cell_pin(bel.bel, 'D', 'D')
     else:
-        site.add_sink(
-            bel,
-            'D',
-            'D',
-            bel.bel,
-            'D',
-            site_pips=make_inverter_path('D', bel.parameters['IS_D_INVERTED']))
+        site.add_sink(bel,
+                      'D',
+                      'D',
+                      bel.bel,
+                      'D',
+                      site_pips=make_inverter_path('D', bel.parameters['IS_D_INVERTED']))
 
         bel.add_unconnected_port('DDLY', None, direction="input")
         bel.map_bel_pin_to_cell_pin(bel.bel, 'DDLY', 'DDLY')
