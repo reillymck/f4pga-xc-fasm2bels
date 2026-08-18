@@ -332,8 +332,7 @@ class Net(object):
             Pip format is "{tile_name}.{wire1}.{wire0}".
         """
         # if DEBUG:
-        #     print("// sink node {} connected to source {}".format(
-        #         node_pkey, self.source_wire_pkey))
+        #     print(f"// sink node {node_pkey} connected to source {self.source_wire_pkey}")
 
         if incoming_wire_pkey is not None:
             assert node_pkey not in self.incoming_wire_map, node_pkey
@@ -694,7 +693,7 @@ def expand_sink(
     return None
 
 
-def init_sources(sources, nets, net_map):
+def init_sources(sources, net_map):
     "Create net objects for source pkeys, vcc, and gnd, and propagate nets through any ppips."
     # if DEBUG:
     #     print("// Source wire pkeys:")
@@ -711,13 +710,14 @@ def init_sources(sources, nets, net_map):
 
     #         print("//", wire_pkey, tile, name)
 
-    nets.update((w, Net(w, n).expand_source_ppips(net_map)) for w, n in sources)
+    nets = {w: Net(w, n).expand_source_ppips(net_map) for w, n in sources}
 
     nets[ZERO_NET] = Net(ZERO_NET, ZERO_NET)
     nets[ONE_NET] = Net(ONE_NET, ONE_NET)
+    return nets
 
 
-def make_routes(unrouted_sinks, unrouted_sources, nets, module, allow_orphan_sinks=False):
+def make_routes(unrouted_sinks, unrouted_sources, module, allow_orphan_sinks=False):
     """
     Form nets (and their routes) based:
 
@@ -737,7 +737,7 @@ def make_routes(unrouted_sinks, unrouted_sources, nets, module, allow_orphan_sin
 
     net_map = defaultdict(lambda: array.array('i'))
 
-    init_sources(unrouted_sources, nets, net_map)
+    nets = init_sources(unrouted_sources, net_map)
 
     for wire_pkey, node_pkey in unrouted_sinks:
         if wire_pkey not in net_map:
@@ -765,6 +765,8 @@ def make_routes(unrouted_sinks, unrouted_sources, nets, module, allow_orphan_sin
     if _ERROR_NODES:
         with open(ERROR_FILE, "w") as f:
             f.writelines(_ERROR_NODES)
+
+    module.nets = nets
 
 
 def prune_antennas(nets, unrouted_sinks):

@@ -77,7 +77,6 @@ from .models.dsp_models import process_dsp
 from .database.create_channels import create_channels
 from .database.connection_database_cache import DatabaseCache
 from .database.connection_db_utils import (get_tile_type, init_utils, get_tile_wires,
-                                           get_wire_in_tile_pkey, get_tile_type_pkey,
                                            get_named_tile_wires)
 from .database.verify_db import verify_db
 
@@ -127,7 +126,7 @@ def interpreter(local=None):
 
 
 def null_process(conn, top, tile, tiles):
-    pass
+    return
 
 
 PROCESS_TILE = {
@@ -287,9 +286,8 @@ def bit2fasm(db_root, db, grid, bit_file, fasm_file, bitread, part):
     part_yaml = os.path.join(db_root, part, 'part.yaml')
     with tempfile.NamedTemporaryFile() as f:
         bits_file = f.name
-        subprocess.check_output('{} --part_file {} -o {} -z -y {}'.format(
-            bitread, part_yaml, bits_file, bit_file),
-                                shell=True)
+        subprocess.check_output(
+            f'{bitread} --part_file {part_yaml} -o {bits_file} -z -y {bit_file}', shell=True)
 
         disassembler = fasm_disassembler.FasmDisassembler(db)
 
@@ -551,11 +549,27 @@ def main():
         top.set_net_map(wire_to_net_map)
 
     ####################### Begin Fasm2bels Processing ########################
+    if TRACEMEM:
+        mems = []
+        current, init_peak = tracemalloc.get_traced_memory()
+        start_snapshot = tracemalloc.take_snapshot()
+        print(f"Initial Mem Peak: {init_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
+        tracemalloc.stop()
+        tracemalloc.start()
+        mems.append((init_peak, start_snapshot, "Initial"))
     tiles = defaultdict(list)
-    ln_gen = (process_set_feature(top, ln.set_feature)
-              for ln in fasm.parse_fasm_filename(args.fasm_file) if ln.set_feature)
-    for tile, set_feature in ln_gen:
-        tiles[tile].append(set_feature)
+    for ln in fasm.parse_fasm_filename(args.fasm_file):
+        if ln.set_feature:
+            tile, set_feature = process_set_feature(top, ln.set_feature)
+            tiles[tile].append(set_feature)
+
+    if TRACEMEM:
+        current, fasm_peak = tracemalloc.get_traced_memory()
+        fasm_snapshot = tracemalloc.take_snapshot()
+        print(f"Fasm Mem Peak: {fasm_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
+        tracemalloc.stop()
+        tracemalloc.start()
+        mems.append((fasm_peak, fasm_snapshot, "Fasm"))
 
     for tile, tile_features in tiles.items():
         process_tile(top, tile, tile_features)
@@ -568,20 +582,39 @@ def main():
     # USR_ACCESS is detectable by connections only, let the cleanup remove it
     insert_usr_access(top, db)
 
-    global get_wire_in_tile_pkey, get_tile_type_pkey
     if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
-        for func in (get_wire_in_tile_pkey, get_tile_type_pkey):
-            if 'cache_info' in dir(func):
-                info = func.cache_info()
-                if info.misses:
-                    hit_perc = (info.hits / (info.hits + info.misses) * 100)
-                    print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
+        info = get_named_tile_wires.cache_info()
+        if info.misses:
+            hit_perc = (info.hits / (info.hits + info.misses) * 100)
+            print(f"get_named_tile_wires hit %: {hit_perc:.2f}%. info: {info}")
 
-    get_wire_in_tile_pkey.cache_clear()  # not much cache overlap going forward
-    get_tile_type_pkey.cache_clear()  # not used beyond this point
     get_named_tile_wires.cache_clear()  # not used beyond this point
+    # free up memory if not needed for interchange output
+    if not args.logical_netlist:
+        get_wire_in_tile_pkey.cache_clear()
+        get_tile_type_pkey.cache_clear()
+
+    if TRACEMEM:
+        current, tile_peak = tracemalloc.get_traced_memory()
+        tile_snapshot = tracemalloc.take_snapshot()
+        print(f"Tile Mem Peak: {tile_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
+        tracemalloc.stop()
+        tracemalloc.start()
+        mems.append((tile_peak, tile_snapshot, "Tile"))
 
     top.make_routes(args.allow_orphan_sinks)
+
+    if TRACEMEM:
+        current, routes_peak = tracemalloc.get_traced_memory()
+        routes_snapshot = tracemalloc.take_snapshot()
+        print(f"Routes Mem Peak: {routes_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
+        tracemalloc.stop()
+        tracemalloc.start()
+        mems.append((routes_peak, routes_snapshot, "Routes"))
+
+    # Free up memory if not needed for interchange output
+    if not args.logical_netlist:
+        get_tile_wires.cache_clear()
 
     if args.prune_unconnected_ports:
         top.prune_unconnected_ports()
@@ -600,6 +633,26 @@ def main():
         top.add_extra_tcl_line("set_property CLOCK_DEDICATED_ROUTE FALSE [get_nets]")
 
     ####################### Render Outputs ####################################
+    top.finalize()
+
+    if TRACEMEM:
+        current, cleanup_peak = tracemalloc.get_traced_memory()
+        cleanup_snapshot = tracemalloc.take_snapshot()
+        print(
+            f"Cleanup Mem Peak: {cleanup_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
+        tracemalloc.stop()
+        tracemalloc.start()
+        mems.append((cleanup_peak, cleanup_snapshot, "Cleanup"))
+
+    if args.logical_netlist:  # Do this first to free up memory not needed for verilog/xdc output
+        schema_dir = args.interchange_capnp_schema_dir
+        with open(args.logical_netlist, 'wb') as f_log, \
+                open(args.physical_netlist, 'wb') as f_phys, \
+                open(args.interchange_xdc, 'w') as f_xdc:
+            res = output_interchange(top, schema_dir, args.part, f_log, f_phys, f_xdc)
+            if TRACEMEM:
+                mems.append(res)
+
     if args.verilog_file:
         with open(args.verilog_file, 'w') as f:
             f.writelines(top.output_verilog())
@@ -610,35 +663,28 @@ def main():
             f.writelines(top.output_disabled_drcs())
             f.writelines(top.output_extra_tcl())
 
-    if args.logical_netlist:
-        schema_dir = args.interchange_capnp_schema_dir
-        with open(args.logical_netlist, 'wb') as f_log, \
-              open(args.physical_netlist, 'wb') as f_phys, \
-              open(args.interchange_xdc, 'w') as f_xdc:
-            output_interchange(top, schema_dir, args.part, f_log, f_phys, f_xdc)
-
     if TRACEMEM:
-        current, peak = tracemalloc.get_traced_memory()
+        current, output_peak = tracemalloc.get_traced_memory()
         # Take a snapshot of all memory allocations
-        snapshot = tracemalloc.take_snapshot()
+        output_snapshot = tracemalloc.take_snapshot()
         # Optional: stop tracing
         tracemalloc.stop()
-
-        # Group the results by the line of code that allocated them
-        top_stats = snapshot.statistics('lineno')
-
-        # 3. Print the peak usage (converted to Megabytes for readability)
         print(
-            f"Peak memory usage: {peak / 10**6:.2f} MB. Current memory usage: {current / 10**6:.2f} MB."
+            f"Output Mem Peak: {output_peak / 10**6:.2f} MB. Current usage: {current / 10**6:.2f} MB."
         )
-        for stat in top_stats[:100]:
-            print(str(stat).replace('/home/reilly/retime/third_party/fasm2bels/', ''))
+        mems.append((output_peak, output_snapshot, "Output"))
+        sorted_mems = sorted(mems, key=lambda x: x[0], reverse=True)
+        for peak_mem, snapshot, label in sorted_mems:
+            print(f"{label} Peak Memory Usage: {peak_mem / 10**6:.2f} MB")
+            # Display the top 25 memory allocations for this snapshot
+            top_stats = snapshot.statistics('lineno')
+            for stat in top_stats[:25]:
+                print(str(stat).replace('/home/reilly/retime/third_party/fasm2bels/', ''))
 
     if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
-        from .database.connection_db_utils import get_wire_in_tile_pkey, get_tile_type_pkey, get_node_pkey
-        from .make_routes import check_for_default, check_downstream_default
-        for func in (get_tile_wires, get_wire_in_tile_pkey, get_tile_type_pkey, get_node_pkey,
-                     check_for_default, check_downstream_default):
+        from .database.connection_db_utils import get_wire_in_tile_pkey, get_tile_type_pkey
+        for func in (get_tile_wires, get_wire_in_tile_pkey, get_tile_type_pkey,
+                     get_named_tile_wires):
             if 'cache_info' in dir(func):
                 info = func.cache_info()
                 if info.misses:

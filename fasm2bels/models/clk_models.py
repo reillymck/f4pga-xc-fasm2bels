@@ -201,15 +201,6 @@ def cleanup_hrow(top, site):
 
     bufhce_i_net = top.nets[clk_source]
 
-    # Identify the clock source that drives the BUFHCE, store its pkey
-    # for clk_source, bufhce_i_net in top.nets.items():
-    #     if bufhce_i_wire_pkey in bufhce_i_net.route_wire_pkeys:
-    #         break
-    # else:
-    #     raise AssertionError("No source found for BUFHCE input", bufhce_i_wire_pkey)
-
-    # if clk_source != driver_pkey:
-    #     interpreter(locals())
     # Prune site routing
     site.prune_site_routing(('site_pin', 'I'))
     site.prune_site_routing(('site_pin', 'CE'))
@@ -235,16 +226,16 @@ def cleanup_hrow(top, site):
     # Identify all sinks driven by the BUFHCE, store their wire pkeys
     bufhce_o_wire_pkey = site.site_wire_to_wire_pkey['O']
     bufhce_o_net = top.nets[bufhce_o_wire_pkey]
+    assert None not in top.wires
     clk_sinks = [(wire_pkey, get_node_pkey(wire_pkey))
                  for wire_pkey in bufhce_o_net.route_wire_pkeys
-                 if wire_pkey not in top.nets and wire_pkey in top.wire_pkey_to_wire
-                 and top.wire_pkey_to_wire[wire_pkey] in top.wires]
+                 if wire_pkey not in top.nets and top.wire_pkey_to_wire.get(wire_pkey) in top.wires]
 
     # Get other sinks that are driven by the same source as the BUFHCE
     # and store them
     other_clk_sinks = [(w, get_node_pkey(w)) for w in bufhce_i_net.route_wire_pkeys
-                       if w not in top.nets and w != bufhce_i_wire_pkey
-                       and w in top.wire_pkey_to_wire and top.wire_pkey_to_wire[w] in top.wires]
+                       if w != bufhce_i_wire_pkey and w not in top.nets
+                       and top.wire_pkey_to_wire.get(w) in top.wires]
     # Identify the pip that bypasses the BUFHCE
     site_pin_map = make_site_pin_map(frozenset(site.site.site_pins))
     pip = f"{site.tile}.{site_pin_map['O']}.{site_pin_map['I']}"
@@ -260,22 +251,23 @@ def cleanup_hrow(top, site):
 
     # Re-route the clock signal having the BUFHCE shorted. This will
     # create new net(s)
-    nets = {}
+    old_nets = top.nets
     clk_source = [(clk_source, bufhce_i_net.source_node_pkey)]
     sinks = clk_sinks + other_clk_sinks
-    for sink_wire, src_wire in make_routes(sinks, clk_source, nets, top):
+    for sink_wire, src_wire in make_routes(sinks, clk_source, top):
         top.wire_assigns.remove_sink(sink_wire)
         top.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 
     # Do not overwrite const nets. We don't expect any as a result of
     # the clock signal re-routing
-    if ZERO_NET in nets:
-        del nets[ZERO_NET]
-    if ONE_NET in nets:
-        del nets[ONE_NET]
+    if ZERO_NET in top.nets:
+        del top.nets[ZERO_NET]
+    if ONE_NET in top.nets:
+        del top.nets[ONE_NET]
 
-    # Merge new nets and net_map
-    top.nets.update(nets)
+    # Merge new nets
+    old_nets.update(top.nets)
+    top.nets = old_nets
 
     # Remove BUFHCE wires as they are not used anymore
     bufhce_i_wire_name = top.wire_pkey_to_wire.get(bufhce_i_wire_pkey, None)

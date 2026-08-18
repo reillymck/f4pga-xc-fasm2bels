@@ -25,31 +25,36 @@ from ..utils import unescape_verilog_name, merge_exclusive_dicts
 
 
 class ConnectionModel(object):
-    """ Constant, Wire, Bus and NoConnect objects represent a small interface
-    for Verilog module instance connection descriptions.
+    """ 
+    Parent class for Constant, Wire, Bus and NoConnect objects to represent a 
+    small interface for Verilog module instance connection descriptions.
+
+    Has global NET_RENAME_MAP : map of str to str
+    Optional wire renaming map.  If present, leaf wires should be
+    renamed through the map.
+
+    Has global CONSTANT_NETS : Map of 0/1 to net names for constants nets
+    (e.g. {0: "<const0>", 1: "<const1>"}).
     """
+    __slots__ = ('bus_width', )
 
-    def to_string(self, net_map=None):
-        """ Returns the string representing this models connection in verilog.
+    NET_RENAME_MAP = {}
+    CONSTANT_NETS = {}
 
-        Arguments
-        ---------
-        net_map : map of str to str
-            Optional wire renaming map.  If present, leaf wires should be
-            renamed through the map.
+    def __init__(self, bus_width=None):
+        self.bus_width = bus_width  # width of the bus if a bussed port, otherwise None.
 
-        Returns
-        -------
-        str representing valid Verilog to model the connect by this object.
-
-        """
+    def __str__(self):
+        """ Returns the verilog string representing this models connection"""
         return ''
 
     def __repr__(self):
         return 'NoConnect()'
 
-    def iter_wires(self):
-        """ Iterates over wires present on this object.
+    def __iter__(self):
+        """
+        Iterates over wires present on this object. Empry iterable for 
+        NoConnect and Constant objects.
 
         Yields
         ------
@@ -58,11 +63,10 @@ class ConnectionModel(object):
             represents the index into the vector.
         Connection : str
             Verilog representing this connection.
-
         """
-        return iter([])
+        yield from ()
 
-    def output_interchange(self, parent_cell, instance_name, port, constant_nets, net_map):
+    def output_interchange(self, parent_cell, instance_name, port, idx=None):
         """ Output interchange format for connection.
 
         parent_cell : Cell python object
@@ -74,99 +78,61 @@ class ConnectionModel(object):
         port : str
             Name of port on cell instance this connection is connected too.
 
-        constant_nets : dict
-            Map of 0/1 to net names for constants nets (e.g.
-            {0: "<const0>", 1: "<const1>"}).
-
-        net_map : map of str to str
-            Optional wire renaming map.  If present, leaf wires should be
-            renamed through the map.
-
         idx : int, optional
             Bus index for bussed ports, should be None otherwise.
 
         """
-        pass
-
-    def bus_width(self):
-        """ Returns the width of the bus if a bussed port, otherwise None. """
-        return None
+        return
 
 
 class Constant(ConnectionModel):
     """ Represents a boolean constant, e.g. 1'b0 or 1'b1. """
 
+    __slots__ = ('value', )
+
     def __init__(self, value):
+        super().__init__()
         assert value in [0, 1]
         self.value = value
 
-    def to_string(self, net_map=None):
+    def __str__(self):
         return f"1'b{self.value}"
 
     def __repr__(self):
         return f"Constant({self.value})"
 
-    def iter_wires(self):
-        return iter([])
-
-    def output_interchange(self,
-                           parent_cell,
-                           instance_name,
-                           port,
-                           constant_nets,
-                           net_map,
-                           idx=None):
-        parent_cell.connect_net_to_instance(net_name=constant_nets[self.value],
-                                            instance_name=instance_name,
-                                            port=port,
-                                            idx=idx)
-
-    def bus_width(self):
-        return None
+    def output_interchange(self, parent_cell, instance_name, port, idx=None):
+        name = ConnectionModel.CONSTANT_NETS[self.value]
+        parent_cell.connect_net_to_instance(name, instance_name, port, idx)
 
 
 class Wire(ConnectionModel):
     """ Represents a single wire connection. """
 
+    __slots__ = ('wire', )
+
     def __init__(self, wire):
+        super().__init__()
         self.wire = wire
 
-    def to_string(self, net_map=None):
-        if net_map is None:
-            return self.wire
-        else:
-            if self.wire in net_map:
-                return net_map[self.wire]
-            else:
-                return self.wire
+    def __str__(self):
+        return ConnectionModel.NET_RENAME_MAP.get(self.wire, self.wire)
 
     def __repr__(self):
         return f'Wire({repr(self.wire)})'
 
-    def iter_wires(self):
+    def __iter__(self):
         yield (None, self.wire)
 
-    def output_interchange(self,
-                           parent_cell,
-                           instance_name,
-                           port,
-                           constant_nets,
-                           net_map,
-                           idx=None):
-        net_name = unescape_verilog_name(self.to_string(net_map))
+    def output_interchange(self, parent_cell, instance_name, port, idx=None):
+        net_name = unescape_verilog_name(self.__str__())
 
         if net_name == "1'b1":
-            net_name = constant_nets[1]
+            net_name = ConnectionModel.CONSTANT_NETS[1]
         elif net_name == "1'b0":
-            net_name = constant_nets[0]
+            net_name = ConnectionModel.CONSTANT_NETS[0]
 
-        parent_cell.connect_net_to_instance(net_name=net_name,
-                                            instance_name=instance_name,
-                                            port=port,
-                                            idx=idx)
-
-    def bus_width(self):
-        return None
+        parent_cell.connect_net_to_instance(net_name, instance_name, port, idx)
 
 
 class Bus(ConnectionModel):
@@ -178,31 +144,32 @@ class Bus(ConnectionModel):
 
     """
 
+    __slots__ = ('wires', )
+
     def __init__(self, wires):
+        super().__init__(bus_width=len(wires))
         self.wires = wires
 
-    def to_string(self, net_map=None):
-        return '{' + ', '.join(wire.to_string(net_map=net_map) for wire in self.wires[::-1]) + '}'
+    def __str__(self):
+        return '{' + ', '.join(str(wire) for wire in reversed(self.wires)) + '}'
 
     def __repr__(self):
         return f'Bus({repr(self.wires)})'
 
-    def iter_wires(self):
-        for idx, wire in enumerate(self.wires):
-            for _, real_wire in wire.iter_wires():
-                yield (idx, real_wire)
+    def __iter__(self):
+        return ((idx, w[1]) for idx, wire in enumerate(self.wires) for w in wire)
 
-    def output_interchange(self, parent_cell, instance_name, port, constant_nets, net_map):
+    def output_interchange(self, parent_cell, instance_name, port):
         for idx, wire in enumerate(self.wires):
-            wire.output_interchange(parent_cell, instance_name, port, constant_nets, net_map, idx)
-
-    def bus_width(self):
-        return len(self.wires)
+            wire.output_interchange(parent_cell, instance_name, port, idx)
 
 
 class NoConnect(ConnectionModel):
     """ Represents an unconnected port. """
-    pass
+    __slots__ = ()
+
+    def __init__(self):
+        super().__init__()
 
 
 class WireAssignsBimap():
@@ -221,20 +188,21 @@ class WireAssignsBimap():
         self.source_to_sink_wires = defaultdict(set)
 
     def add_wire(self, sink_wire, src_wire):
-        """ Add a wire assignment to the bimap.
+        """
+        Add a wire assignment to the bimap.
 
         Models the verilog:
-
         assign <sink_wire> = <source_wire>;
         """
         self.sink_to_source_wires[sink_wire].add(src_wire)
         self.source_to_sink_wires[src_wire].add(sink_wire)
 
     def yield_wires(self):
-        """ Yields (sink, source) pairs.
+        """
+        Yields (sink, source) pairs.
 
-            AssertionError : If multiple sources are currently defined for
-            this sink.
+        AssertionError : If multiple sources are currently defined for
+        this sink.
         """
         for sink_wire, source_wires in self.sink_to_source_wires.items():
             assert len(source_wires) == 1, (sink_wire, source_wires)
@@ -281,10 +249,10 @@ class WireAssignsBimap():
 
         for sink in self.source_to_sink_wires[source_wire]:
             other_source_wires = self.sink_to_source_wires[sink]
-            if len(other_source_wires) == 1:
-                assert source_wire not in other_source_wires, source_wire
-            else:
-                other_source_wires.remove(source_wire)
+            if len(other_source_wires) == 1 and source_wire == other_source_wires[0]:
+                raise AssertionError(source_wire)
+
+            other_source_wires.remove(source_wire)
 
         del self.source_to_sink_wires[source_wire]
 

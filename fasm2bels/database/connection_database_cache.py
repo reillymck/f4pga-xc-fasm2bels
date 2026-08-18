@@ -31,6 +31,7 @@ operations are then pefromed on this copy which yields in performance increase.
 
 
 class DatabaseCache(object):
+
     def __init__(self, file_name, read_only=False, progress=True):
 
         self.file_name = file_name
@@ -78,9 +79,10 @@ class DatabaseCache(object):
                 self.memory_connection.rollback()
 
             if self.progress:
-                print("Dumping database to '{}'".format(self.file_name))
-                self.memory_connection.backup(
-                    self.file_connection, pages=100, progress=self._progress)
+                print(f"Dumping database to '{self.file_name}'")
+                self.memory_connection.backup(self.file_connection,
+                                              pages=100,
+                                              progress=self._progress)
 
                 self.bar.finish()
                 self.bar = None

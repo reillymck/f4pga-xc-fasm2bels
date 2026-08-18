@@ -130,46 +130,10 @@ def unescape_verilog_name(name):
 
     """
     # TODO: This is pretty terrible. Maybe defer usage of verilog.primitives calling escape_verilog_name?
-    if not name.startswith('\\'):
+    if name[0] != '\\':
         return name
-    else:
-        return name[1:].replace(' ', '')
-
-
-def flatten_wires(wire, wire_assigns, wire_name_net_map):
-    """ Given a wire, return the source net name (or constant string).
-
-    Arguments
-    ---------
-    wire : str
-        Wire to translate to source
-    wire_assigns : WireAssignsBimap object
-        Map of wires to their parents.  Equivilant to assign statements in
-        verilog.  Example:
-
-        assign A = B;
-
-        would be represented as:
-
-        {
-            'A': 'B'
-        }
-    wire_name_net_map : dict of str to str
-        Some wires have net names that originate from the post-synth eblif.
-        This maps programatic net names (e.g. CLBLL_L_X12Y110_SLICE_X16Y110_BO5)
-        to these post-synth eblif names.
-
-    """
-
-    wire = wire_assigns.get_source_for_sink(wire)
-
-    if wire in wire_name_net_map:
-        return wire_name_net_map[wire]
-    else:
-        if wire in [0, 1]:
-            return "1'b{}".format(wire)
-        else:
-            return wire
+    parts = name[1:].rsplit(' ', 1)
+    return parts[0] + parts[1]
 
 
 def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
@@ -178,7 +142,7 @@ def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
     taken from the corresponding cells data definition from the database.
     """
 
-    attrs_file = os.path.join(db_root, "cells_data", "{}_attrs.json".format(site_name))
+    attrs_file = os.path.join(db_root, "cells_data", f"{site_name}_attrs.json")
     with open(attrs_file, "r") as attrs_file:
         attrs = json.load(attrs_file)
 
@@ -194,13 +158,13 @@ def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
             value = attr_info["values"][encoding_idx]
         elif attr_type == "BIN":
             value = site_obj.decode_multi_bit_feature(feature=attr)
-            value = "{digits}'b{value:0{digits}b}".format(digits=attr_digits, value=value)
+            value = f"{attr_digits}'b{value:0{attr_digits}b}"
         elif attr_type == "BOOL":
             value = '"TRUE"' if site_obj.has_feature(attr) else '"FALSE"'
         elif attr_type == "STR":
             for val in attr_info["values"]:
-                if site_obj.has_feature("{}.{}".format(attr, val)):
-                    value = '"{}"'.format(val)
+                if site_obj.has_feature(f"{attr}.{val}"):
+                    value = f'"{val}"'
 
             if value is None:
                 continue
@@ -296,3 +260,82 @@ def pin_to_wire_and_idx(pin):
     else:
         assert pin[-1] == ']'
         return (pin[:idx], int(pin[idx + 1:-1]))
+
+
+def get_shift_for_feat(set_feature):
+    """ 
+    Get the shift for a set_feature.
+    """
+    value = set_feature.value
+    if value == 0:
+        return iter(())
+
+    start = set_feature.start
+    if start is None:
+        assert value == 1
+        assert set_feature.end is None
+        return iter([0])
+
+    if set_feature.end is None:
+        assert value == 1
+        return iter([start])
+
+    assert start is not None
+    assert start >= 0
+    assert set_feature.end >= start
+    shifts = [
+        address for address in range(start, set_feature.end + 1)
+        if ((value >> (address - start)) & 1)
+    ]
+    return iter(shifts)
+
+
+def _decode_multi_bit_feature(set_features, feature):
+    """
+    Decodes a "multi-bit" fasm feature. If not present returns 0.
+
+    >>> import fasm
+    >>> set_features=[
+    ...         fasm.SetFasmFeature(
+    ...             feature="VAL", start=0, end=10, value=682,
+    ...             value_format=None),
+    ...     ]
+    >>> _decode_multi_bit_feature(set_features, "VAL")
+    682
+    >>> set_features=[
+    ...         fasm.SetFasmFeature(
+    ...             feature="VAL", start=0, end=0, value=1,
+    ...             value_format=None),
+    ...         fasm.SetFasmFeature(
+    ...             feature="VAL", start=2, end=2, value=1,
+    ...             value_format=None),
+    ...     ]
+    >>> _decode_multi_bit_feature(set_features, "VAL")
+    5
+    >>> set_features=[
+    ...         fasm.SetFasmFeature(
+    ...             feature="VAL", start=0, end=1, value=2,
+    ...             value_format=None),
+    ...         fasm.SetFasmFeature(
+    ...             feature="VAL", start=2, end=3, value=3,
+    ...             value_format=None),
+    ...     ]
+    >>> _decode_multi_bit_feature(set_features, "VAL")
+    14
+    """
+    value = 0
+    for f in set_features:
+        if not f.value or f.feature != feature:
+            continue
+        start = f.start
+        if start is None:
+            value |= 1
+            continue
+        end = f.end
+        if end is None or start == end:
+            value |= (1 << start)
+            continue
+        mask = (2 << end) - 1  # Mask bits [end:0]
+        value |= (f.value << start) & mask
+
+    return value

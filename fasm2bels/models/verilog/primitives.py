@@ -49,18 +49,23 @@ import re
 import fasm
 from collections import defaultdict
 
-from .connection_models import Constant, Wire, Bus, NoConnect, WireAssignsBimap
-from ..utils import (make_bus, flatten_wires, unescape_verilog_name, escape_verilog_name,
-                     merge_exclusive_dicts, merge_exclusive_sets, pin_to_wire_and_idx,
-                     make_site_pin_map)
+from .connection_models import ConnectionModel, Constant, Wire, Bus, NoConnect, WireAssignsBimap
+from ..utils import (make_bus, unescape_verilog_name, escape_verilog_name, merge_exclusive_dicts,
+                     merge_exclusive_sets, pin_to_wire_and_idx, make_site_pin_map,
+                     _decode_multi_bit_feature)
 from ...make_routes import (init_defaults, make_routes, ONE_NET, ZERO_NET, prune_antennas,
                             check_for_default, check_downstream_default)
-from ...database.connection_db_utils import maybe_get_pip_wires, get_tile_wires, get_wire_in_tile_pkey, get_named_tile_wires
-from ...lib.interchange import create_site_routing
+from ...database.connection_db_utils import maybe_get_pip_wires, get_named_tile_wires
 
 
-class Bel(object):
+class Bel():
     """ Object to model a BEL. """
+
+    __slots__ = ('module', 'name', 'connections', 'parameters', 'outputs', 'prefix', 'site', 'keep',
+                 'bel', 'nets', 'net_names', 'priority', 'parent_cell', 'bel_pins_to_cell_pins',
+                 'other_bels', 'physical_bels', 'physical_net_names', 'final_net_names',
+                 'port_width', 'port_direction', 'final_connections', 'final_bus_is_output',
+                 'final_dead_wires')  #  'unused_connections',
 
     def __init__(self, module, name=None, keep=True, priority=0):
         """ Construct Bel object.
@@ -79,12 +84,9 @@ class Bel(object):
 
         """
         self.module = module
-        if name is None:
-            self.name = module
-        else:
-            self.name = name
+        self.name = name or module
         self.connections = {}
-        self.unused_connections = set()
+
         self.parameters = {}
         self.outputs = set()
         self.prefix = None
@@ -96,23 +98,28 @@ class Bel(object):
         self.priority = priority
         self.parent_cell = None
 
+        # List str: unconnected i/o wires in vectors on this BEL.
+        self.final_dead_wires = []
+        self.final_connections = {}  # map of str to ConnectionModel
+        self.final_bus_is_output = {}  # map of wire or bus name to whether it is an output.
+
         # Map of (bel_name, bel_pin) -> cell_pin name
         self.bel_pins_to_cell_pins = {}
 
         # List of other bels named in bel_pins_to_cell_pins map.
         # This list is used to populate some bel_name -> Bel object maps, so
         # this set does need to be correct.
-        self.other_bels = set()
+        self.other_bels = None
 
         # A list of BELs to be used when placing this Bel object within a
         # design.  This is generally used to model cell mapping at load
         # (e.g. LUT6_2 -> (LUT6, LUT5)).
-        self.physical_bels = []
+        self.physical_bels = None
 
         # When using a cell mapping, any nets that source from the mapping
         # cell will be renamed.  This map should be populated with any remaps.
         # Map of (bel_name, bel_pin) -> net name.
-        self.physical_net_names = {}
+        self.physical_net_names = None
 
         # Map {cell pins: net_names}, as determined during output_site_routing.
         # This map properly accounts for any physical_bels and
@@ -120,8 +127,8 @@ class Bel(object):
         self.final_net_names = {}
 
         # Port widths for connections that are sometimes narrower.
-        self.port_width = {}
-        self.port_direction = {}
+        self.port_width = None
+        self.port_direction = None
 
     def set_parent_cell(self, parent_cell):
         """ Set parent cell for this object.
@@ -134,6 +141,8 @@ class Bel(object):
 
     def set_port_width(self, port, width):
         """ Explicitly set the width of a port, in the event that not all bits will be connected. """
+        if self.port_width is None:
+            self.port_width = {}
         self.port_width[port] = width
 
     def add_unconnected_port(self, port, width, direction):
@@ -152,6 +161,8 @@ class Bel(object):
 
         """
         assert port not in self.connections
+        if self.port_direction is None:
+            self.port_direction = {}
         self.port_direction[port] = direction
         self.set_port_width(port, width)
 
@@ -179,10 +190,7 @@ class Bel(object):
 
     def _prefix_things(self, s):
         """ Apply the prefix (if any) to the input string. """
-        if self.prefix is not None:
-            return '{}_{}'.format(self.prefix, s)
-        else:
-            return s
+        return s if self.prefix is None else f'{self.prefix}_{s}'
 
     def get_prefixed_name(self):
         return self._prefix_things(self.name)
@@ -212,38 +220,40 @@ class Bel(object):
         else:
             return self._prefix_things(self.name)
 
-    def create_connections(self, top):
-        """ Create connection model for this BEL.
+    def finalize_connections(self, top):
+        """ 
+        Create connection model for this BEL.
 
-        Returns
-        -------
-        dead_wires : list of str
-            List of wires that represents unconnected input or output wires
-            in vectors on this BEL.
-        connections : map of str to ConnectionModel
-        bus_is_output : map of wire or bus name to whether it is an output.
+        All connections must be finalized. Destroys self.connections and self.outputs
 
+        Inits self.final_dead_wires, self.final_connections, and self.final_bus_is_output
+        
+        Updates top.wire_name_net_map.
         """
-        connections = {}
+        name_map = top.wire_name_net_map
+        connections = self.final_connections
+        bus_is_output = self.final_bus_is_output
         buses = {}
-        bus_is_output = {}
 
         for wire, connection in self.connections.items():
+            # determine connection type
             if top.is_top_level(connection):
                 connection_wire = Wire(connection)
-            elif connection in [0, 1]:
+            elif connection == 0 or connection == 1:
                 connection_wire = Constant(connection)
+            elif connection is not None:
+                connection_wire = Wire(self._prefix_things(connection))
             else:
-                if connection is not None:
-                    connection_wire = Wire(self._prefix_things(connection))
-                else:
-                    connection_wire = None
+                connection_wire = None
 
-            if '[' in wire:
-                bus_name, address = wire.split('[')
+            wire_is_output = wire in self.outputs
+
+            # Check for bus
+            bus = wire.rsplit('[', 1)
+            if len(bus) != 1:
+                bus_name, address = bus
                 assert address[-1] == ']', address
 
-                wire_is_output = wire in self.outputs
                 if bus_name not in buses:
                     buses[bus_name] = {}
                     bus_is_output[bus_name] = wire_is_output
@@ -255,17 +265,29 @@ class Bel(object):
                         wire_is_output,
                     )
 
-                if connection_wire is not None:
-                    buses[bus_name][int(address[:-1])] = connection_wire
-                else:
-                    buses[bus_name][int(address[:-1])] = None
-            else:
-                if connection_wire is None:
-                    connection_wire = NoConnect()
-                connections[wire] = connection_wire
-                bus_is_output[wire] = wire in self.outputs
+                buses[bus_name][int(address[:-1])] = connection_wire
+                continue
 
-        dead_wires = []
+            # Handle single wire, no bus
+            bus_is_output[wire] = wire_is_output
+            if connection_wire is None:
+                connections[wire] = NoConnect()
+                continue
+
+            connections[wire] = connection_wire
+            key = (wire, None)
+            net_name = self.net_names.get(key, None)
+            if net_name is None:
+                continue
+            # Update net_name_map
+            if connection_wire in name_map:
+                known_mapping = name_map[connection_wire]
+                assert known_mapping == net_name, (key, net_name, known_mapping)
+            else:
+                name_map[connection_wire] = net_name
+
+        # Now create connection_models.Bus objects and build dead_wires
+        dead_wires = self.final_dead_wires
 
         for bus_name, bus in buses.items():
             prefix_bus_name = self._prefix_things(bus_name)
@@ -276,20 +298,27 @@ class Bel(object):
 
             for idx, wire in enumerate(bus_wires):
                 if wire is None:
-                    dead_wire = '_{}_{}_'.format(prefix_bus_name, idx)
+                    dead_wire = f'_{prefix_bus_name}_{idx}_'
                     dead_wires.append(dead_wire)
                     bus_wires[idx] = Wire(dead_wire)
+            new_bus = Bus(bus_wires)
+            connections[bus_name] = new_bus
+            for idx, wire in new_bus:
+                key = (bus_name, idx)
+                net_name = self.net_names.get(key, None)
+                if net_name is None:
+                    continue
+                if wire in name_map:
+                    assert name_map[wire] == net_name, (key, net_name, name_map[wire])
+                else:
+                    name_map[wire] = net_name
 
-            connections[bus_name] = Bus(bus_wires)
+        self.connections = None
+        self.outputs = None
 
-        for unused_connection in self.unused_connections:
-            connections[unused_connection] = NoConnect()
-
-        return dead_wires, connections, bus_is_output
-
-    def make_net_map(self, top, net_map):
+    def make_net_map(self, top):
         """ Create a mapping of programatic net names to VPR net names.
-
+site_pips
         By default nets are named:
 
         {tile}_{site}_{pin}{pin idx}
@@ -314,26 +343,27 @@ class Bel(object):
         place and route.
 
         """
-        _, connections, _ = self.create_connections(top)
+        net_map = top.wire_name_net_map
 
-        for pin, connection in connections.items():
-            for idx, wire in connection.iter_wires():
+        for pin, connection in self.final_connections.items():
+            for idx, wire in connection:
                 key = (pin, idx)
+                if key not in self.net_names:
+                    continue
 
-                if key in self.net_names:
-                    if wire in net_map:
-                        assert self.net_names[key] == net_map[wire], (key, self.net_names[key],
-                                                                      net_map[wire])
-                    else:
-                        net_map[wire] = self.net_names[key]
+                if wire in net_map and net_map[wire] != self.net_names[key]:
+                    raise AssertionError((key, self.net_names[key], net_map[wire]))
 
-    def output_verilog(self, top, net_map, indent='  '):
+                net_map[wire] = self.net_names[key]
+
+    def output_verilog(self, top, indent='  '):
         " Output the Verilog to represent this BEL. "
 
         if self.parent_cell is not None:
             return
 
-        dead_wires, connections, _ = self.create_connections(top)
+        dead_wires = self.final_dead_wires
+        connections = self.final_connections
 
         for dead_wire in dead_wires:
             yield f'{indent}wire [0:0] {dead_wire};\n'
@@ -362,32 +392,24 @@ class Bel(object):
         yield f'{indent}) {self.get_cell(top)} (\n'
 
         if connections:
-            yield ',\n'.join('.{}({})'.format(port, connections[port].to_string(net_map))
-                             for port in sorted(connections)) + '\n'
+            yield ',\n'.join(f'.{port}({connections[port]})' for port in sorted(connections)) + '\n'
 
         yield f'{indent});\n'
 
-    def output_interchange(self, top_cell, top, net_map, constant_nets):
-        """ Output this object into an interchange CellInstance.
+    def output_interchange(self, top_cell, top):
+        """
+        Output this object into an interchange CellInstance.
 
         top_cell : logical_netlist.Cell
             Interchange logical netlist Cell that contains this object
 
         top : Module
-
-        net_map : map of str to str
-            Optional wire renaming map.  If present, leaf wires should be
-            renamed through the map.
-
-        constant_nets : dict
-            Map of 0/1 to net names for constants nets (e.g.
-            {0: "<const0>", 1: "<const1>"}).
-
         """
         if self.parent_cell is not None:
             return
 
-        dead_wires, connections, _ = self.create_connections(top)
+        dead_wires = self.final_dead_wires
+        connections = self.final_connections
 
         for wire in dead_wires:
             top_cell.add_net(unescape_verilog_name(wire))
@@ -398,13 +420,8 @@ class Bel(object):
                                    cell_name=self.module,
                                    property_map=self.parameters)
 
-        if connections:
-            for port in connections:
-                connections[port].output_interchange(parent_cell=top_cell,
-                                                     instance_name=cell_instance,
-                                                     port=port,
-                                                     constant_nets=constant_nets,
-                                                     net_map=net_map)
+        for port, conn in connections.items():
+            conn.output_interchange(top_cell, cell_instance, port)
 
     def add_net_name(self, pin, net_name):
         """ Add name of net attached to this pin ."""
@@ -441,6 +458,8 @@ class Bel(object):
             self.bel_pins_to_cell_pins[key] = cell_pin
 
         if bel_name != self.bel:
+            if self.other_bels is None:
+                self.other_bels = set()
             self.other_bels.add(bel_name)
 
     def add_physical_bel(self, physical_bel):
@@ -449,7 +468,12 @@ class Bel(object):
         physical_bel : Bel object
 
         """
-        self.physical_bels.append(physical_bel)
+        if self.physical_bels is not None:
+            self.physical_bels.append(physical_bel)
+            return
+
+        self.physical_bels = [physical_bel]
+        self.physical_net_names = {}
 
     def get_physical_net_name(self, instance_name, bel_name, bel_pin):
         """ Maps a BEL pin to a net name if a physical net rename is required.
@@ -466,14 +490,19 @@ class Bel(object):
         Returns a str with the physical net name or None if no mapping exists.
 
         """
+        if self.physical_net_names is None:
+            return None
+
         key = (bel_name, bel_pin)
         physical_net_name = self.physical_net_names.get(key, None)
 
         if physical_net_name:
             return instance_name + '/' + physical_net_name
 
+        return None
 
-class Site(object):
+
+class Site():
     """ Object to model a Site.
 
     A site is a collection of BELs, and sources and sinks that connect the
@@ -530,7 +559,7 @@ class Site(object):
 
         # Map of source site routing tuple to set of site routing tuples that
         # are downstream from the source.
-        self.site_routing = {}
+        self.site_routing = defaultdict(set)
 
         if not features:
             return
@@ -575,207 +604,40 @@ class Site(object):
         """ Get the site type for this object. """
         if self.site_type_override is None:
             return self.site.type
-        else:
-            return self.site_type_override
 
-    def link_site_routing(self, site_routing):
+        return self.site_type_override
+
+    def link_site_routing(self, new_routing):
         """ Add a site routing path.
 
-        site_routing : list of site routing tuples
+        new_routing : list of site routing tuples
             This list should directly path in the site routing graph.
             site_routing[0] should lead to site_routing[1], site_routing[1]
             should lead to site_routing[2].  This **is** directed, so the
             order matters.
 
         """
-        for src, dest in zip(site_routing, site_routing[1:]):
-            if src not in self.site_routing:
-                self.site_routing[src] = set()
+        site_routing = self.site_routing
+        routing_iter = iter(new_routing)
+        src = next(routing_iter)
+        for dest in routing_iter:
+            site_routing[src].add(dest)
+            src = dest
 
-            self.site_routing[src].add(dest)
+    def _remove_drivers(self, key):
+        if key in self.site_routing:
+            children = self.site_routing[key]
+            del self.site_routing[key]
+
+            for child in children:
+                self._remove_drivers(child)
 
     def prune_site_routing(self, key):
         """ Remove a site routing tuple from the site routing graph. """
         for sinks in self.site_routing.values():
-            if key in sinks:
-                sinks.remove(key)
+            sinks.discard(key)
 
-        def remove_drivers(key):
-            if key in self.site_routing:
-                children = self.site_routing[key]
-                del self.site_routing[key]
-
-                for child in children:
-                    remove_drivers(child)
-
-        remove_drivers(key)
-
-    def output_site_routing(self, top, parent_cell, net_map, constant_nets, sub_cell_nets):
-        """ Convert site routing to Physical* nets.
-
-        top : Module
-
-        parent_cell : logical_netlist.Cell
-            Cell that contains this Bel.
-
-        net_map : map of str to str
-            Optional wire renaming map.  If present, leaf wires should be
-            renamed through the map.
-
-        constant_nets : dict
-            Map of 0/1 to net names for constants nets (e.g.
-            {0: "<const0>", 1: "<const1>"}).
-
-        Returns dict of nets to Physical* objects that represent the site
-        local sources for that net.
-
-        """
-
-        # Map of bel_name in this site -> Bel objects.
-        bel_map = {}
-
-        # Map of bel_name in this site -> instance name.
-        instance_names = {}
-
-        for bel in self.bels:
-            instance_name = unescape_verilog_name(bel.get_cell(top))
-            if bel.bel is not None:
-                assert bel.bel not in bel_map, (bel.module, bel.bel)
-                bel_map[bel.bel] = bel
-                instance_names[bel.bel] = instance_name
-
-            for other_bel in bel.other_bels:
-                assert other_bel not in bel_map
-                bel_map[other_bel] = bel
-                instance_names[other_bel] = instance_name
-
-        # Gather all BEL pins in this site.
-        bel_pins = set()
-        # Also create a map from destination site routing tuple to source
-        # site routing tuple.
-        dest_to_src = {}
-
-        for parent in self.site_routing:
-            if parent[0] == 'bel_pin':
-                bel_pins.add(parent)
-
-            for child in self.site_routing[parent]:
-                if child[0] == 'bel_pin':
-                    bel_pins.add(child)
-
-                if child in dest_to_src:
-                    assert dest_to_src[child] == parent, (child, parent, dest_to_src[child])
-
-                dest_to_src[child] = parent
-
-        # At this point, the root of each site routing net needs to be
-        # identied, and for each root the net name needs to be determined.
-        #
-        # net_roots is the map of root site routing tuple to net name.
-        net_roots = {}
-
-        # Some "primatives" actually get transformed upon loading, e.g. LUT6_2.
-        # This appear to Vivado as nets sourcing from a cell below the root
-        # cell.
-        #
-        # This map converts the top-level net to the net from within the
-        # transformed cell.
-        bel_pin_to_net_root = {}
-
-        # To ensure that all site routing roots are found, start from each
-        # bel pin, and walk to it's root.
-        #
-        # If the bel pin is a source, it will be it's own root.
-        # If the bel pin is a sink, it will source from another site routing
-        # tuple.
-        for bel_pin_key in bel_pins:
-            site_routing_type, bel_name, bel_pin, direction = bel_pin_key
-            assert site_routing_type == 'bel_pin'
-
-            if direction == 'site_source':
-                continue
-
-            # If the bel_name isn't in the bel_map, this site routing is
-            # likely dead, so ignore it.
-            if bel_name not in bel_map:
-                continue
-
-            bel = bel_map[bel_name]
-            instance_name = instance_names[bel_name]
-
-            # If no BEL pin -> Cell pin mapping has been made, this site
-            # routing is also likely dead, so ignore it.
-            key = bel_name, bel_pin
-            if key not in bel.bel_pins_to_cell_pins:
-                continue
-
-            # Map the BEL pin back to a net name.
-            cell_pin = bel.bel_pins_to_cell_pins[bel_name, bel_pin]
-            net_name = parent_cell.get_net_name(instance_name, cell_pin)
-
-            # In the event there is physical BELs in play, also get the
-            # physical net name to be used.
-            #
-            # To avoid mapping mismatches, wait until after all BEL pins have
-            # been mapped to translate from net_name to physical net name.
-            sub_net_name = bel.get_physical_net_name(instance_name, bel_name, bel_pin)
-
-            if net_name is None:
-                assert sub_net_name is not None, (instance_name, bel_name, bel_pin, cell_pin,
-                                                  bel.physical_net_names)
-                net_name = sub_net_name
-                sub_net_name = None
-
-            if sub_net_name is not None:
-                # Make sure mapping is unique.
-                if net_name in sub_cell_nets:
-                    assert sub_cell_nets[net_name] == sub_net_name
-                else:
-                    sub_cell_nets[net_name] = sub_net_name
-
-            # Walk back to the source in the site routing graph.
-            key = bel_pin_key
-            while key in dest_to_src:
-                key = dest_to_src[key]
-
-            # Create a map from BEL pin to net root within the site.
-            bel_pin_to_net_root[bel_pin_key] = key
-
-            # Check that the net name for this BEL pin matches the previous
-            # net name or store it.
-            if key in net_roots:
-                assert net_roots[key] == net_name, (key, net_roots[key], net_name)
-            else:
-                net_roots[key] = net_name
-
-        # Now that final net names have been assigned to net roots, populate
-        # final_net_names.
-        for bel_pin_key in bel_pins:
-            site_routing_type, bel_name, bel_pin, direction = bel_pin_key
-            assert site_routing_type == 'bel_pin'
-
-            if bel_pin_key not in bel_pin_to_net_root:
-                continue
-
-            root_key = bel_pin_to_net_root[bel_pin_key]
-            if root_key not in net_roots:
-                continue
-
-            net_name = net_roots[root_key]
-
-            if bel_name not in bel_map:
-                continue
-
-            bel = bel_map[bel_name]
-            cell_pin = bel.bel_pins_to_cell_pins[bel_name, bel_pin]
-
-            if cell_pin in bel.final_net_names:
-                assert bel.final_net_names[cell_pin] == net_name
-            else:
-                bel.final_net_names[cell_pin] = net_name
-
-        # Convert site_routing tree into Physical* object tree.
-        return create_site_routing(self.site, net_roots, self.site_routing, constant_nets)
+        self._remove_drivers(key)
 
     def has_feature(self, feature):
         """ Does this set have the specified feature set? """
@@ -836,17 +698,7 @@ class Site(object):
         >>> site.decode_multi_bit_feature("VAL")
         14
         """
-
-        value = 0
-        for f in self.set_features:
-            if f.feature == feature:
-                for canon_f in fasm.canonical_features(f):
-                    if canon_f.start is None:
-                        value |= 1
-                    else:
-                        value |= (1 << canon_f.start)
-
-        return value
+        return _decode_multi_bit_feature(self.set_features, feature)
 
     def add_sink(self,
                  bel,
@@ -854,7 +706,7 @@ class Site(object):
                  sink_site_pin,
                  bel_name,
                  bel_pin,
-                 site_pips=[],
+                 site_pips=None,
                  sink_site_type_pin=None,
                  real_cell_pin=None):
         """ Adds a sink.
@@ -880,6 +732,8 @@ class Site(object):
         """
 
         assert cell_pin not in bel.connections, cell_pin
+        if site_pips is None:
+            site_pips = []
 
         if sink_site_pin not in self.sinks:
             self.sinks[sink_site_pin] = []
@@ -960,7 +814,7 @@ class Site(object):
                    source_site_pin,
                    bel_name,
                    bel_pin,
-                   site_pips=[],
+                   site_pips=None,
                    source_site_type_pin=None):
         """ Adds a source.
 
@@ -985,6 +839,8 @@ class Site(object):
         """
         assert source_site_pin not in self.sources
         assert cell_pin not in bel.connections
+        if site_pips is None:
+            site_pips = []
 
         bel.connections[cell_pin] = source_site_pin
         bel.outputs.add(cell_pin)
@@ -1025,7 +881,7 @@ class Site(object):
 
         self.sources[source] = (new_bel, new_bel_pin)
 
-    def add_output_from_internal(self, source, internal_source, site_pips=[]):
+    def add_output_from_internal(self, source, internal_source, site_pips=None):
         """ Adds a source from a site internal source.
 
         This is used to convert an internal_source wire to a site source.
@@ -1042,6 +898,8 @@ class Site(object):
         assert source not in self.sources, source
         assert internal_source in self.internal_sources, internal_source
         assert internal_source in self.internal_source_bel_pins, internal_source
+        if site_pips is None:
+            site_pips = []
 
         self.outputs[source] = internal_source
         self.sources[source] = self.internal_sources[internal_source]
@@ -1091,7 +949,7 @@ class Site(object):
 
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=bel_pin, cell_pin=cell_pin)
 
-    def connect_internal(self, bel, cell_pin, source, bel_name, bel_pin, site_pips=[]):
+    def connect_internal(self, bel, cell_pin, source, bel_name, bel_pin, site_pips=None):
         """ Connect a BEL pin to an existing internal source.
 
         bel (Bel): Bel object
@@ -1109,6 +967,8 @@ class Site(object):
         assert source in self.internal_sources, source
         assert source in self.internal_source_bel_pins, source
         assert cell_pin not in bel.connections
+        if site_pips is None:
+            site_pips = []
         bel.connections[cell_pin] = source
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=bel_pin, cell_pin=cell_pin)
 
@@ -1123,7 +983,7 @@ class Site(object):
                          value,
                          source_bel,
                          source_bel_pin,
-                         site_pips=[]):
+                         site_pips=None):
         """ Connect a BEL pin to an existing internal constant source.
 
         bel (Bel): Bel object
@@ -1142,6 +1002,9 @@ class Site(object):
         assert cell_pin not in bel.connections
         bel.connections[cell_pin] = value
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=bel_pin, cell_pin=cell_pin)
+
+        if site_pips is None:
+            site_pips = []
 
         self.link_site_routing([('bel_pin', source_bel, source_bel_pin, 'site_source')] +
                                site_pips + [('bel_pin', bel_name, bel_pin, 'input')])
@@ -1442,7 +1305,7 @@ class Site(object):
                                                 and self.has_feature_with_part("DRIVE"))
 
 
-class Module(object):
+class Module():
     """ Object to model a design. """
 
     def __init__(self, db, grid, conn, name="top"):
@@ -1472,11 +1335,11 @@ class Module(object):
         self.unrouted_sources = set()
 
         # map of source wire pkeys to make_routes.Net
-        self.nets = {}
+        self.nets = None  # Initialized by make_routes.make_routes().
 
-        # Known active pips, tuples of sink and source wire_pkey's.
+        # Known active pips, feature: tuples of sink and source wire_pkey's.
         # The sink wire_pkey is a net with the source wire_pkey.
-        self.active_pips = set()
+        self.active_pips = []  # [(sink_wire_pkey, source_wire_pkey, feature)]
         self.source_to_sink_pip_map = {}
 
         self.root_in = set()
@@ -1494,7 +1357,21 @@ class Module(object):
 
         # Optional map of wire_pkey for site pin sources to net name.
         self.wire_pkey_net_map = {}
+
+        # Mapping of programatic net names to VPR net names.
+        # This is initialized by self.finalize() before generating verilog/interchange output.
+        # By default, fasm2bels nets are named:
+        # {tile}_{site}_{pin}{pin idx} (ex CLBLL_L_X12Y110_SLICE_X16Y110_BO5)
+        # This scheme unambiguously names a connection in the design.  Initially
+        # all nets and BELs are defined using this scheme to provide a simple
+        # unambiguous way to refer to wires in the design.
+        # However the parent design eblif may have assigned wires net names:
+        # e.g. '$auto$alumacc.cc:474:replace_alu$1273.CO_CHAIN [1]'.
+        # This way, the output contains the place and route eblif net names
         self.wire_name_net_map = {}
+        ConnectionModel.NET_RENAME_MAP = self.wire_name_net_map
+
+        self._constant_nets = {}  # Map of 0/1 to net names for interchange output.
 
         # Map of (subckt pin, vector index (None for scale), and net) to
         # .cname value.
@@ -1509,6 +1386,43 @@ class Module(object):
         # Map of port -> (map of prop -> value).
         self.port_property = {}
 
+    @property
+    def constant_nets(self):
+        """ Returns a dict of constant nets for 0 and 1. """
+        return self._constant_nets
+
+    @constant_nets.setter
+    def constant_nets(self, value):
+        """ Sets the constant nets for 0 and 1. """
+        assert isinstance(value, dict)
+        assert value.keys() == {0, 1}
+        self._constant_nets = value
+        ConnectionModel.CONSTANT_NETS = value
+
+    def finalize(self):
+        """
+        Finalize the module after all sites have been added, all routes made,
+        and all cleanup complete. 
+
+        This will destroy some internal data structures! Avoids redudant work
+        when generating verilog and/or interchange output.
+        """
+        for sites in self.sites.values():
+            for site in sites.values():
+                for bel in site.bels:
+                    bel.finalize_connections(top=self)
+
+        wire_name = self.wire_name_net_map
+        wire_assigns = self.wire_assigns
+        for sink_wire, source_wire in self.wire_assigns.yield_wires():
+            src_name = wire_assigns.get_source_for_sink(source_wire)
+            if src_name in wire_name:
+                continue
+            if src_name == 0 or src_name == 1:
+                wire_name[sink_wire] = f"1'b{src_name}"
+            else:
+                wire_name[sink_wire] = src_name
+
     def maybe_add_pip(self, feature, parts):
         "feature = tile.src.sink, parts = feature.split('.')"
         wires = maybe_get_pip_wires(parts[0], parts[1], parts[2])
@@ -1516,7 +1430,7 @@ class Module(object):
             return False
 
         sink_wire, src_wire = wires
-        self.active_pips.add((sink_wire, src_wire, feature))
+        self.active_pips.append((sink_wire, src_wire, feature))
         return True
 
     def add_active_pip(self, feature, parts=None):
@@ -1766,26 +1680,23 @@ class Module(object):
         # Shorted nets can be treated like an active pip.
         merge_exclusive_dicts(self.source_to_sink_pip_map, self.shorted_nets)
 
-        for sink_wire, src_wire in make_routes(self.unrouted_sinks, self.unrouted_sources,
-                                               self.nets, self, allow_orphan_sinks):
+        for sink_wire, src_wire in make_routes(self.unrouted_sinks, self.unrouted_sources, self,
+                                               allow_orphan_sinks):
             self.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 
         self.handle_post_route_cleanup()
         import os
         if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
-            for func in (check_for_default, check_downstream_default, get_tile_wires,
-                         get_wire_in_tile_pkey, get_named_tile_wires):
+            for func in (check_for_default, check_downstream_default):
                 if 'cache_info' in dir(func):
                     info = func.cache_info()
                     if info.misses:
                         hit_perc = (info.hits / (info.hits + info.misses) * 100)
                         print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
-                        func.cache_clear()
-        else:
-            check_for_default.cache_clear()
-            check_downstream_default.cache_clear()
-            get_tile_wires.cache_clear()
-            get_wire_in_tile_pkey.cache_clear()
+                        # func.cache_clear()
+
+        check_for_default.cache_clear()
+        check_downstream_default.cache_clear()
 
     def output_verilog(self):
         """ 
@@ -1815,20 +1726,9 @@ class Module(object):
 
         for sites in self.sites.values():
             for site in sites.values():
-                for bel in site.bels:
-                    bel.make_net_map(top=self, net_map=self.wire_name_net_map)
-
-        for sink_wire, source_wire in self.wire_assigns.yield_wires():
-            self.wire_name_net_map[sink_wire] = flatten_wires(source_wire, self.wire_assigns,
-                                                              self.wire_name_net_map)
-
-        for sites in self.sites.values():
-            for site in sites.values():
                 for bel in sorted(site.bels, key=lambda bel: bel.priority):
                     yield '\n'
-                    for line in bel.output_verilog(top=self,
-                                                   net_map=self.wire_name_net_map,
-                                                   indent='  '):
+                    for line in bel.output_verilog(top=self, indent='  '):
                         yield line
 
         for lhs, rhs in self.wire_name_net_map.items():
@@ -1882,7 +1782,7 @@ class Module(object):
             # Remove extra {} elements required to construct 1-length lists.
             yield "set_property FIXED_ROUTE $route $net\n"
 
-    def output_interchange_nets(self, constant_nets):
+    def output_interchange_nets(self):
         """ Output nets in format suitable for interchange.
 
         constant_nets : dict
@@ -1896,9 +1796,9 @@ class Module(object):
 
         for net_wire_pkey, net in self.nets.items():
             if net_wire_pkey == ZERO_NET:
-                net_name = constant_nets[0]
+                net_name = self.constant_nets[0]
             elif net_wire_pkey == ONE_NET:
-                net_name = constant_nets[1]
+                net_name = self.constant_nets[1]
             else:
                 if net_wire_pkey not in self.source_bels:
                     continue
@@ -1966,14 +1866,8 @@ class Module(object):
         return list(sources)[0]
 
     def remove_site(self, site):
-        site_idx = None
-        site_gen = (s for sites in self.sites.values() for s in sites.values())
-        for idx, a_site in enumerate(site_gen):
-            if site is a_site:
-                assert site_idx is None
-                site_idx = idx
-
-        assert site_idx is not None
+        # make sure site exists in module
+        assert site.tile in self.sites and site.site.name in self.sites[site.tile]
 
         # Remove all bels from site
         # (since we are removing while iterating, we need to use list() to make a copy)

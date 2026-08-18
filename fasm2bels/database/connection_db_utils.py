@@ -72,7 +72,7 @@ def get_tile_wires(phy_tile_pkey):
     return base, pkeys, nodes
 
 
-@functools.lru_cache(maxsize=1)
+@functools.lru_cache(maxsize=1)  # hit rate: 50.47% - hits=32791, misses=32179, currsize=1
 def get_named_tile_wires(tile_name):
     """
     Returns a dictionary mapping wire_name -> (wire.pkey, wire.node_pkey) 
@@ -141,3 +141,13 @@ def get_tile_name_from_wire(wire_pkey):
     sql = "SELECT name FROM phy_tile WHERE pkey = (SELECT phy_tile_pkey FROM wire WHERE pkey = ?)"
     _c.execute(sql, (wire_pkey, ))
     return _c.fetchone()[0]
+
+
+def get_node_from_site_pins(site_inst_name, site_pin):
+    sql = "SELECT w.node_pkey \
+        FROM site_instance si JOIN wire_in_tile wit \
+        JOIN site_pin sp ON sp.pkey = wit.site_pin_pkey \
+        JOIN wire w ON w.phy_tile_pkey = si.phy_tile_pkey AND w.wire_in_tile_pkey = wit.pkey \
+        WHERE si.name = ? AND sp.name = ?"
+
+    return _c.execute(sql, (site_inst_name, site_pin)).fetchone()

@@ -17,9 +17,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import fasm
 from .verilog.primitives import Bel, Site
-from .utils import make_inverter_path
+from .utils import make_inverter_path, _decode_multi_bit_feature
 
 # =============================================================================
 
@@ -101,10 +100,9 @@ def cleanup_dsp(top, site):
 
     for output, width in outputs:
         for idx in range(width):
-            if (top.wire_assigns.find_sinks_from_source("{}[{}]".format(output, idx)) is not None):
+            if (top.wire_assigns.find_sinks_from_source(f"{output}[{idx}]") is not None):
                 dsp_in_use = True
                 break
-
         if dsp_in_use:
             break
 
@@ -140,21 +138,11 @@ def cleanup_dsp(top, site):
 
 
 def binary_value_from_multi_bit_feature(features, target_feature, width, invert=False):
-    value = 0
-    for f in features:
-        if f.feature.startswith(target_feature):
-            for canon_f in fasm.canonical_features(f):
-                if canon_f.start is None:
-                    value |= 1
-                else:
-                    value |= 1 << canon_f.start
-
+    value = _decode_multi_bit_feature(features, target_feature)
     if invert:
         value ^= (2**width) - 1
 
-    value = format(value, f"0{width}b")
-
-    return "{width}'b{value}".format(width=width, value=value[-width:])
+    return f"{width}'b{value:0{width}b}"
 
 
 def get_dsp_site(db, grid, tile, site):
@@ -184,9 +172,7 @@ def process_dsp48e1_site(top, features, set_features):
 
     bel = Bel("DSP48E1")
     bel.set_bel("DSP48E1")
-
-    def make_target_feature(feature):
-        return "{}.{}.{}.{}".format(aparts[0], aparts[1], aparts[2], feature)
+    feature_prefix = f"{aparts[0]}.{aparts[1]}.{aparts[2]}."
 
     for input_wire in [
             "CARRYCASCIN",
@@ -249,7 +235,7 @@ def process_dsp48e1_site(top, features, set_features):
 
     for input_wire, width in input_wires:
         for idx in range(width):
-            site_wire = "{}{}".format(input_wire, idx)
+            site_wire = f"{input_wire}{idx}"
             site.add_sink(
                 bel=bel,
                 cell_pin="{}[{}]".format(input_wire, idx),
@@ -448,18 +434,19 @@ def process_dsp48e1_site(top, features, set_features):
     else:
         bel.parameters["USE_SIMD"] = '"ONE48"'
 
-    bel.parameters["MASK"] = binary_value_from_multi_bit_feature(features,
-                                                                 make_target_feature("MASK"), 48)
-    bel.parameters["PATTERN"] = binary_value_from_multi_bit_feature(features,
-                                                                    make_target_feature("PATTERN"),
-                                                                    48)
+    multi_bit_features = (("MASK", 48), ("PATTERN", 48))
+    for feat, width in multi_bit_features:
+        bel.parameters[feat] = binary_value_from_multi_bit_feature(features, feature_prefix + feat,
+                                                                   width)
 
-    bel.parameters["IS_ALUMODE_INVERTED"] = binary_value_from_multi_bit_feature(
-        features, make_target_feature("ZIS_ALUMODE_INVERTED"), 4, invert=True)
-    bel.parameters["IS_OPMODE_INVERTED"] = binary_value_from_multi_bit_feature(
-        features, make_target_feature("ZIS_OPMODE_INVERTED"), 7, invert=True)
-    bel.parameters["IS_INMODE_INVERTED"] = binary_value_from_multi_bit_feature(
-        features, make_target_feature("ZIS_INMODE_INVERTED"), 5, invert=True)
+    feature_prefix += "Z"
+    inv_multi_bit_features = (("IS_ALUMODE_INVERTED", 4), ("IS_OPMODE_INVERTED", 7),
+                              ("IS_INMODE_INVERTED", 5))
+    for feat, width in inv_multi_bit_features:
+        bel.parameters[feat] = binary_value_from_multi_bit_feature(features,
+                                                                   feature_prefix + feat,
+                                                                   width,
+                                                                   invert=True)
 
     # bel.add_unconnected_port("ACIN", 30, direction="input")
     # for idx in range(30):

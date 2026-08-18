@@ -20,10 +20,8 @@
 import math
 import re
 
-import fasm
-
 from .verilog.primitives import Bel, Site
-from .utils import make_inverter_path
+from .utils import make_inverter_path, _decode_multi_bit_feature
 
 # (BEL property, fasm feature, is_feature_inverted, value_width)
 # Build as global so it isn't reconstructed for every BRAM site.
@@ -42,7 +40,7 @@ for idx in range(0x40):
 
 BRAM36_INIT_PARAMS = [
     ("INIT_A", ["RAMB18_Y0.ZINIT_A", "RAMB18_Y1.ZINIT_A"], True, 36),
-    ("INIT_B", ["RAMB18_Y0.ZINIT_B", "RAMB18_Y1.ZINIT_A"], True, 36),
+    ("INIT_B", ["RAMB18_Y0.ZINIT_B", "RAMB18_Y1.ZINIT_B"], True, 36),
     ("SRVAL_A", ["RAMB18_Y0.ZSRVAL_A", "RAMB18_Y1.ZSRVAL_A"], True, 36),
     ("SRVAL_B", ["RAMB18_Y0.ZSRVAL_B", "RAMB18_Y1.ZSRVAL_B"], True, 36),
 ]
@@ -76,14 +74,7 @@ def get_init(features, loc_prefix, target_features, invert, width):
 
     final_init = 0
     for idx, target_feature in enumerate(target_features):
-        init = 0
-        for f in features:
-            if f.feature == f'{loc_prefix}.{target_feature}':
-                for canon_f in fasm.canonical_features(f):
-                    if canon_f.start is None:
-                        init |= 1
-                    else:
-                        init |= 1 << canon_f.start
+        init = _decode_multi_bit_feature(features, f'{loc_prefix}.{target_feature}')
 
         final_init |= init << idx * (width // len(target_features))
 
@@ -768,7 +759,7 @@ def fasm2bitarray(fasm_value):
         bitarray = m.group(2)
         int(bitarray, 2)
     else:
-        bitarray = "{{:0{}b}}".format(bits).format(int(m.group(3), 16))
+        bitarray = f"{int(m.group(3), 16):0{bits}b}"
 
     assert len(bitarray) == bits, (fasm_value, len(bitarray), bits)
 
@@ -783,8 +774,7 @@ def bitarray2fasm(bitarray):
     """
     bitstr = "".join(bitarray[::-1])
 
-    return "{{}}'h{{:0{}X}}".format(int(math.ceil(len(bitstr) / 4))).format(
-        len(bitstr), int(bitstr, 2))
+    return f"{len(bitstr)}'h{int(bitstr, 2):0{int(math.ceil(len(bitstr) / 4))}X}"
 
 
 def remap_init(parameters):
@@ -859,10 +849,10 @@ def remap_init(parameters):
 
     # First convert FASM parameters into bitarray's.
     for idx in range(0x10):
-        init[("P", idx)] = fasm2bitarray(parameters["INITP_{:02X}".format(idx)])
+        init[("P", idx)] = fasm2bitarray(parameters[f"INITP_{idx:02X}"])
 
     for idx in range(0x80):
-        init[("", idx)] = fasm2bitarray(parameters["INIT_{:02X}".format(idx)])
+        init[("", idx)] = fasm2bitarray(parameters[f"INIT_{idx:02X}"])
 
     out_init = {}
 
