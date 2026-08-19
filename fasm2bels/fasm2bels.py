@@ -36,6 +36,7 @@ into Vivado is roughly:
 import argparse
 import csv
 from collections import defaultdict
+import gc
 import os.path
 import sqlite3
 import subprocess
@@ -44,6 +45,8 @@ import tempfile
 import json
 import os
 import tracemalloc
+
+gc.disable()
 
 import fasm
 import fasm.output
@@ -232,16 +235,16 @@ def process_set_feature(top, set_feature):
     parts = set_feature.feature.split(".")
     tile = parts[0]
 
-    # Some wires in [LR]IOI3_SING tiles have different names than in regular
-    # IOI3 tiles. Rename them in PIP features.
     if len(parts) != 3:
         # Return unchanged feature
         return tile, set_feature
 
+    # Some wires in [LR]IOI3_SING tiles have different names than in regular
+    # IOI3 tiles. Rename them in PIP features.
     if "IOI3_SING" in tile:
         # Rename wires
-        wires = []
-        for wire in (parts[1], parts[2]):
+        wires = [tile]
+        for wire in parts[1:]:
             # The connection database contains only wires with suffix "0" for
             # SING tiles. Change the wire name accordingly.
             wire = wire.replace("_1", "_0")
@@ -256,8 +259,8 @@ def process_set_feature(top, set_feature):
             wires.append(wire)
 
         # Return the modified PIP feature
-        feature = f"{tile}.{wires[0]}.{wires[1]}"
-        parts = (tile, wires[0], wires[1])
+        feature = '.'.join(wires)
+        parts = wires
         set_feature = SetFasmFeature(feature=feature,
                                      start=set_feature.start,
                                      end=set_feature.end,
@@ -482,6 +485,27 @@ def parse_args():
     return args
 
 
+def collect():
+    gc.collect(2)
+
+    # 4. Print the first 20 trapped cyclic objects
+    print(f"Collected objects after function end scope:")
+    for i, obj in enumerate(gc.garbage[:20]):
+        print(f"[{i}] Type: {type(obj).__name__} | Preview: {str(obj)[:80]}")
+
+
+def check_memory_usage():
+    try:
+        import resource  # Not supported for Windows. Not mandatory to run f2b.
+    except ImportError:
+        return
+
+    multiplier = 1024 * 1024 if sys.platform == "linux" else 1024 * 1024 * 1024
+    peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / multiplier
+
+    print(f"Peak memory used: {peak_gb:.3f} GB")
+
+
 def main():
     args = parse_args()
 
@@ -507,6 +531,10 @@ def main():
 
     db = prjxray.db.Database(args.db_root, args.part)
     grid = db.grid()
+    # There seems to be nothing for gc to collect beyond this point
+    # Top, Site, BEL will have cyclical references that the gc cleans up (after main return)
+    # Needlessly running the gc to cleanup zero objects adds +20% runtime
+    gc.collect(0)
 
     ####################### Optional Bitstream Preprocessing ##################
     if args.bit_file:
@@ -527,6 +555,7 @@ def main():
             load_io_sites(args.db_root, args.part, args.pcf, args.input_xdc, parsed_eblif, top))
         top.add_to_cname_map(parsed_eblif)
         top.make_iosettings_map(parsed_eblif)
+        del parsed_eblif
     elif args.pcf or args.input_xdc:
         top.set_site_to_signal(
             load_io_sites(args.db_root, args.part, args.pcf, args.input_xdc, None, top))
@@ -547,6 +576,7 @@ def main():
         wire_to_net_map = load_net_list(conn, args.vpr_capnp_schema_dir, args.rr_graph,
                                         args.route_file, grid_map)
         top.set_net_map(wire_to_net_map)
+        del csv_reader
 
     ####################### Begin Fasm2bels Processing ########################
     if TRACEMEM:
@@ -573,6 +603,8 @@ def main():
 
     for tile, tile_features in tiles.items():
         process_tile(top, tile, tile_features)
+
+    del tiles  # free up memory
 
     # Some sites are only detected from active connections. Preemptively add now,
     # and let the site cleanup function remove it if it is not used.
@@ -681,15 +713,21 @@ def main():
             for stat in top_stats[:25]:
                 print(str(stat).replace('/home/reilly/retime/third_party/fasm2bels/', ''))
 
-    if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
-        from .database.connection_db_utils import get_wire_in_tile_pkey, get_tile_type_pkey
-        for func in (get_tile_wires, get_wire_in_tile_pkey, get_tile_type_pkey,
-                     get_named_tile_wires):
-            if 'cache_info' in dir(func):
+    from .database.connection_db_utils import get_wire_in_tile_pkey, get_tile_type_pkey
+    for func in (get_tile_wires, get_wire_in_tile_pkey, get_tile_type_pkey, get_named_tile_wires):
+        if 'cache_info' in dir(func):
+            if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
                 info = func.cache_info()
                 if info.misses:
                     hit_perc = (info.hits / (info.hits + info.misses) * 100)
                     print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
+            func.cache_clear()  # Free up memory so gc does not iterate it
+
+    check_memory_usage()
+    # collect_cnt = gc.collect(2)
+    # assert collect_cnt < 100, f"Many objects collected, revisit strategy of disabling gc"
+    # Garbage collection for this function, for a large design, can take 10 seconds.
+    gc.enable()
 
 
 if __name__ == "__main__":

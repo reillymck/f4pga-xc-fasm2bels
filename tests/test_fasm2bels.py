@@ -36,8 +36,10 @@ class PinConstraintType(enum.Enum):
     PCF = 1
 
 
+cur_dir = os.path.dirname(__file__)
 test_names = ["simple_ff", "iddr", "oddr", "mmcm", "gtp", "pcie", "carry4", "pudc"]
 pin_constraint_types = [PinConstraintType.XDC, PinConstraintType.PCF]
+
 
 def verify_routes(lines_a, lines_b, temp_dir, top_v, part):
     """Extra effort beyond diff. Use vivado to see if the xdc routes actually differ."""
@@ -50,10 +52,10 @@ def verify_routes(lines_a, lines_b, temp_dir, top_v, part):
     if golden_properties != current_properties:
         golden_extra = golden_properties - current_properties
         current_extra = current_properties - golden_properties
-        sys.stderr.write(f"XDC files differ in properties. Mismatch: golden={golden_extra} current={current_extra}\n")
+        sys.stderr.write(
+            f"XDC files differ in properties. Mismatch: golden={golden_extra} current={current_extra}\n"
+        )
         return False
-
-
 
     # Compare routing, drc, extra tcl
     golden_routes = []
@@ -79,7 +81,9 @@ def verify_routes(lines_a, lines_b, temp_dir, top_v, part):
         current_routes = set(current_routes)
         golden_extra = golden_routes - current_routes
         current_extra = current_routes - golden_routes
-        sys.stderr.write(f"XDC files differ in routes. Mismatch: golden={golden_extra} current={current_extra}\n")
+        sys.stderr.write(
+            f"XDC files differ in routes. Mismatch: golden={golden_extra} current={current_extra}\n"
+        )
         return False
 
     # Sort by src pin or net name if no pin
@@ -90,8 +94,8 @@ def verify_routes(lines_a, lines_b, temp_dir, top_v, part):
     current_tcl = []
     for rh, lh in zip(golden_routes, current_routes):
         if rh[-2] != lh[-2]:
-            golden_tcl.append(rh[-2].replace("set route ", "set route_rh ", 1))
-            current_tcl.append(lh[-2].replace("set route ", "set route_lh ", 1))
+            golden_tcl.append(rh[-2].replace("set route ", "set route_rh ", 1) + '\n')
+            current_tcl.append(lh[-2].replace("set route ", "set route_lh ", 1) + '\n')
 
     TCL_OUT_FILE = os.path.join(temp_dir, "verify_all_routes.tcl")
     with open(TCL_OUT_FILE, "w") as f:
@@ -99,25 +103,18 @@ def verify_routes(lines_a, lines_b, temp_dir, top_v, part):
         f.write(f"set_part {part}\n")
         f.write("set_property design_mode GateLvl [current_fileset]\n")
         f.write("synth_design -top top\n\n")
-        
-        # Custom assertion proc for Vivado
-        f.write("proc assert_routes_eq {lh rh} {\n")
-        f.write("    if {$lh ne $rh} {\n")
-        f.write("        puts \"ERROR: Route mismatch!\"\n")
-        f.write("        puts \"Golden : $lh\"\n")
-        f.write("        puts \"Current: $rh\"\n")
-        f.write("        exit 1\n")
-        f.write("    }\n")
-        f.write("}\n\n")
+
+        f.write(f"source {cur_dir}/compare_routes.tcl\n")
         f.write("puts \"Starting route verification...\"\n\n")
         for routes in zip(golden_tcl, current_tcl):
             f.writelines(routes)
             f.write("assert_routes_eq $route_lh $route_rh\n\n")
 
     # Run Vivado in batch mode to verify routes
-    vivado = os.environ.get('VIVADO_PATH') 
+    vivado = os.environ.get('VIVADO_PATH')
     assert vivado is not None, "VIVADO_PATH environmental variable was not set!"
-    proc = subprocess.run([vivado, "-nolog", "-nojournal", "-mode", "batch", "-source", TCL_OUT_FILE])
+    proc = subprocess.run(
+        [vivado, "-nolog", "-nojournal", "-mode", "batch", "-source", TCL_OUT_FILE])
     if proc.returncode:
         # Vivado process already prints failed route comparison.
         return False  # Vivado reported a mismatch
@@ -130,10 +127,10 @@ def unpack_tar(tar_file):
 
 
 class TestFasm2Bels(unittest.TestCase):
+
     @classmethod
     def setUpClass(cls):
-        cls.channels_file = tempfile.NamedTemporaryFile(
-            suffix='channels.db', delete=False)
+        cls.channels_file = tempfile.NamedTemporaryFile(suffix='channels.db', delete=False)
         cls.channels_file.close()
         os.unlink(cls.channels_file.name)
 
@@ -143,26 +140,19 @@ class TestFasm2Bels(unittest.TestCase):
 
     @parameterized.expand(itertools.product(test_names, pin_constraint_types))
     def test_fasm2bels(self, test_name, pin_constraint_type):
-        cur_dir = os.path.dirname(__file__)
         base_dir = os.path.join(cur_dir, '..')
         db_root = os.path.join(base_dir, 'third_party', 'prjxray-db', 'artix7')
-        bitread = os.path.join(base_dir, 'third_party', 'prjxray', 'build',
-                               'tools', 'bitread')
-        bit_file = os.path.join(cur_dir, 'test_data', test_name,
-                                '{}.bit'.format(test_name))
-        pcf = os.path.join(cur_dir, 'test_data', test_name,
-                           '{}.pcf'.format(test_name))
-        xdc_input = os.path.join(cur_dir, 'test_data', test_name,
-                                 '{}.xdc'.format(test_name))
-        eblif = os.path.join(cur_dir, 'test_data', test_name,
-                             '{}.eblif'.format(test_name))
+        bitread = os.path.join(base_dir, 'third_party', 'prjxray', 'build', 'tools', 'bitread')
+        bit_file = os.path.join(cur_dir, 'test_data', test_name, '{}.bit'.format(test_name))
+        pcf = os.path.join(cur_dir, 'test_data', test_name, '{}.pcf'.format(test_name))
+        xdc_input = os.path.join(cur_dir, 'test_data', test_name, '{}.xdc'.format(test_name))
+        eblif = os.path.join(cur_dir, 'test_data', test_name, '{}.eblif'.format(test_name))
 
         unpack_tar(os.path.join(cur_dir, 'test_data', test_name, "{}.tar.gz".format(test_name)))
 
-        temp_dir = tempfile.mkdtemp(
-            prefix="test_fasm2bels_{}_{}_".format(test_name,
-                                                  pin_constraint_type.name),
-            dir='/tmp')
+        temp_dir = tempfile.mkdtemp(prefix="test_fasm2bels_{}_{}_".format(
+            test_name, pin_constraint_type.name),
+                                    dir='/tmp')
 
         fasm_file = os.path.join(temp_dir, '{}.fasm'.format(test_name))
 
@@ -246,12 +236,11 @@ class TestFasm2Bels(unittest.TestCase):
                 sys.stderr.writelines(lines)
 
             return verify_routes(lines_a, lines_b, temp_dir, top_v, part)
-        
+
         golden = os.path.join(cur_dir, 'test_data', test_name, 'top_bit.golden.v')
         self.assertTrue(compare(golden, tmp_top_v), f"{golden} and {tmp_top_v} differ")
         golden = os.path.join(cur_dir, 'test_data', test_name, 'top_bit.golden.xdc')
         self.assertTrue(compare(golden, tmp_top_xdc), f"{golden} and {tmp_top_xdc} differ")
-
 
 
 if __name__ == "__main__":

@@ -32,12 +32,17 @@ operations are then pefromed on this copy which yields in performance increase.
 
 class DatabaseCache(object):
 
+    __slots__ = ('file_name', 'read_only', 'bar', 'progress', 'memory_connection',
+                 'file_connection')
+
     def __init__(self, file_name, read_only=False, progress=True):
 
         self.file_name = file_name
         self.read_only = read_only
         self.bar = None
         self.progress = progress
+        self.memory_connection = None
+        self.file_connection = None
 
     def __enter__(self):
         """

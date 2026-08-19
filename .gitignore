@@ -9,3 +9,8 @@ env
 **/*.bit
 **/*.eblif
 clockInfo.txt
+**/.Xil/*
+*.log
+*.sh
+*_db
+*.pstats

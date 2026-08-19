@@ -58,7 +58,7 @@ def cleanup_usr_access(top, site):
     """
     Removes the USR_ACCESS site from the design if it is not connected to the PL fabric.
     """
-    usr_bel = site.maybe_get_bel("USR_ACCESS")
+    usr_bel = site.bel_map.get("USR_ACCESS")
     if usr_bel is None:
         return
 

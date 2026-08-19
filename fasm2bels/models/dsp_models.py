@@ -18,7 +18,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from .verilog.primitives import Bel, Site
-from .utils import make_inverter_path, _decode_multi_bit_feature
+from .utils import make_inverter_path
 
 # =============================================================================
 
@@ -82,7 +82,7 @@ def cleanup_dsp(top, site):
     - Check if any of the output pins (including the cascaded outputs) are in use. If not, remove the DSP48E1 site.
     """
 
-    dsp48e1 = site.maybe_get_bel("DSP48E1")
+    dsp48e1 = site.bel_map.get("DSP48E1")
     if dsp48e1 is None:
         return
 
@@ -112,7 +112,7 @@ def cleanup_dsp(top, site):
     if site.site.y % 2 == 0:
         for site_obj in tile_sites.values():
             if site_obj.tile == site.tile and site_obj.site.y == site.site.y + 1:
-                dsp_bel = site_obj.maybe_get_bel("DSP48E1")
+                dsp_bel = site_obj.bel_map.get("DSP48E1")
                 if dsp_bel is not None:
                     dsp_in_use = check_cascaded_inputs_usage(top, site, dsp_bel)
 
@@ -127,7 +127,7 @@ def cleanup_dsp(top, site):
             next_Y = str(cur_Y + 5)
             next_tile = next_tile[:next_tile.find("Y") + 1] + next_Y
             if site_obj.site.y == site.site.y + 1:
-                dsp_bel = site_obj.maybe_get_bel("DSP48E1")
+                dsp_bel = site_obj.bel_map.get("DSP48E1")
                 if dsp_bel is not None:
                     dsp_in_use = check_cascaded_inputs_usage(top, site, dsp_bel)
 
@@ -137,8 +137,9 @@ def cleanup_dsp(top, site):
         top.remove_site(site)
 
 
-def binary_value_from_multi_bit_feature(features, target_feature, width, invert=False):
-    value = _decode_multi_bit_feature(features, target_feature)
+def bus_feature_to_binary(site, target_feature, width, invert=False):
+    "Convert the feature into a verilog binary value string."
+    value = site.decode_multi_bit_feature(target_feature)
     if invert:
         value ^= (2**width) - 1
 
@@ -172,7 +173,6 @@ def process_dsp48e1_site(top, features, set_features):
 
     bel = Bel("DSP48E1")
     bel.set_bel("DSP48E1")
-    feature_prefix = f"{aparts[0]}.{aparts[1]}.{aparts[2]}."
 
     for input_wire in [
             "CARRYCASCIN",
@@ -434,19 +434,16 @@ def process_dsp48e1_site(top, features, set_features):
     else:
         bel.parameters["USE_SIMD"] = '"ONE48"'
 
+    feat_prefix = f"{aparts[2]}."
     multi_bit_features = (("MASK", 48), ("PATTERN", 48))
     for feat, width in multi_bit_features:
-        bel.parameters[feat] = binary_value_from_multi_bit_feature(features, feature_prefix + feat,
-                                                                   width)
+        bel.parameters[feat] = bus_feature_to_binary(site, feat_prefix + feat, width)
 
-    feature_prefix += "Z"
+    feat_prefix += "Z"
     inv_multi_bit_features = (("IS_ALUMODE_INVERTED", 4), ("IS_OPMODE_INVERTED", 7),
                               ("IS_INMODE_INVERTED", 5))
     for feat, width in inv_multi_bit_features:
-        bel.parameters[feat] = binary_value_from_multi_bit_feature(features,
-                                                                   feature_prefix + feat,
-                                                                   width,
-                                                                   invert=True)
+        bel.parameters[feat] = bus_feature_to_binary(site, feat_prefix + feat, width, invert=True)
 
     # bel.add_unconnected_port("ACIN", 30, direction="input")
     # for idx in range(30):

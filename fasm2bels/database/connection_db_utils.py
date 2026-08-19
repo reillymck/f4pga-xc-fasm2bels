@@ -31,18 +31,16 @@ def init_utils(conn: sqlite3.Connection):
     _c = conn.cursor()
 
 
-class WireNodePair(tuple):
-    """
-    Represent (wire, node), but only hash and compare by wire.
-    Cannot compare to itself, or another tuple, only to a wire (int).
-    """
-    __slots__ = ()
-
-    def __hash__(self):
-        return self[0]
-
-    def __eq__(self, other):
-        return self[0] == other
+@functools.lru_cache(maxsize=None)  # hit rate: 98.21% - hits=3928434, misses=71548
+def get_tile_name_type(phy_tile_pkey):
+    _c.execute(
+        """
+        SELECT pt.name, tt.name 
+        FROM phy_tile pt
+        JOIN tile_type tt ON pt.tile_type_pkey = tt.pkey
+        WHERE pt.pkey = ?
+        """, (phy_tile_pkey, ))
+    return _c.fetchone()
 
 
 @functools.lru_cache(maxsize=None)  # hit rate: 97.93% - hits=3498991, misses=74136
@@ -99,7 +97,7 @@ def get_named_tile_wires(tile_name):
             pt.name = ?;
         """, (tile_name, ))
 
-    return {row[0]: WireNodePair((row[1], row[2])) for row in _c.fetchall()}
+    return {row[0]: row[1:] for row in _c.fetchall()}
 
 
 def maybe_get_pip_wires(tile, src_wire, sink_wire):

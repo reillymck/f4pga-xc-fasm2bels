@@ -174,7 +174,7 @@ def append_ibuf_iostandard_params(top, site):
     decoded from fasm, an error is printed.
     """
 
-    bel = site.maybe_get_bel("IBUF")
+    bel = site.bel_map.get("IBUF")
     if not bel:
         eprint("IBUF bel does not exist for IO site {}".format(site.site.name))
         return
@@ -506,7 +506,7 @@ def cleanup_single_ended_iob(top, site):
     # The IOB that provides the PUDC functionality will always be present in the
     # design, even when not used by user logic.  Check for this case and remove
     # the PUDC site if necessary.
-    bel = site.maybe_get_bel("IBUF")
+    bel = site.bel_map.get("IBUF")
     if bel:
         # Check if this is only PUDC
         pin_functions = top.grid.gridinfo_at_tilename(site.tile).pin_functions[site.site.name]
@@ -517,7 +517,7 @@ def cleanup_single_ended_iob(top, site):
             return
 
     # Check if there is an OBUFT
-    bel = site.maybe_get_bel("OBUFT")
+    bel = site.bel_map.get("OBUFT")
     if bel is None:
         return
 
@@ -570,6 +570,7 @@ def cleanup_single_ended_iob(top, site):
             # Replace OBUFT with OBUF
             bel.module = "OBUF"
             bel.name = "OBUF"
+            bel.prefix_name = bel._prefix_things(bel.name)
             del bel.connections["T"]
             del bel.bel_pins_to_cell_pins["OUTBUF", "TRI"]
             site.prune_site_routing(('site_pin', 'T'))
@@ -580,7 +581,7 @@ def cleanup_single_ended_iob(top, site):
 
 
 def cleanup_iob33m(top, site_m):
-    bel = site_m.maybe_get_bel("IOB33M")
+    bel = site_m.bel_map.get("IOB33M")
     assert bel is not None
 
     if bel.module.startswith('IOBUFDS'):

@@ -118,7 +118,7 @@ def cleanup_ps7(top, site):
     """
 
     # Get the PS7 (if any)
-    ps7 = site.maybe_get_bel("PS7")
+    ps7 = site.bel_map.get("PS7")
     if ps7 is None:
         return
 

@@ -396,7 +396,7 @@ def cleanup_carry4(top, site):
        CO[3] are not used, disconnect S[3] and DI[2]).
     """
 
-    carry4 = site.maybe_get_bel('CARRY4')
+    carry4 = site.bel_map.get('CARRY4')
     if carry4 is not None:
 
         # Simplest check is if the CARRY4 has output in used by either the OUTMUX
@@ -462,8 +462,8 @@ def cleanup_srl(top, site):
     # Remove unused SRL16
     for i, row in enumerate("ABCD"):
 
-        srl6 = site.maybe_get_bel(f'{row}6SRL')
-        srl5 = site.maybe_get_bel(f'{row}5SRL')
+        srl6 = site.bel_map.get(f'{row}6SRL')
+        srl5 = site.bel_map.get(f'{row}5SRL')
 
         if srl6 is not None or srl5 is not None:
             # Mask A1 and A6 BEL pin and attached site pin.
@@ -487,7 +487,7 @@ def cleanup_srl(top, site):
                 srl5.unmap_bel_pin(srl5.bel, 'A1')
                 srl5.unmap_bel_pin(srl5.bel, 'A6')
 
-        srl = site.maybe_get_bel(f'{row}6SRL_32')
+        srl = site.bel_map.get(f'{row}6SRL_32')
         if srl is not None:
             site.mask_sink(srl, 'A1')
             srl.unmap_bel_pin(srl.bel, 'A1')
@@ -506,8 +506,8 @@ def cleanup_dram(top, site):
             if lut_modes[lut] == 'RAM32X1D':
                 minus_one = chr(ord(lut) - 1)
 
-                ram32_0 = site.maybe_get_bel(f'RAM32X1D_{lut}_0')
-                ram32_1 = site.maybe_get_bel(f'RAM32X1D_{lut}_1')
+                ram32_0 = site.bel_map.get(f'RAM32X1D_{lut}_0')
+                ram32_1 = site.bel_map.get(f'RAM32X1D_{lut}_1')
 
                 if ram32_0 is not None or ram32_1 is not None:
                     if ram32_0 is not None:
@@ -530,7 +530,7 @@ def cleanup_dram(top, site):
 
                 for idx, sub_bel in zip(range(2), ['6', '5']):
                     name = f'RAM32X1D_{lut}_{idx}'
-                    ram32 = site.maybe_get_bel(name)
+                    ram32 = site.bel_map.get(name)
                     assert ram32 is not None, name
                     site.mask_sink(ram32, "D0")
 
@@ -544,7 +544,7 @@ def cleanup_dram(top, site):
                     ram32.remap_bel_pin_to_cell_pin(bel_name, bel_pin, "D")
 
     if 'RAM128X1D' in lut_modes.values():
-        ram128 = site.maybe_get_bel('RAM128X1D')
+        ram128 = site.bel_map.get('RAM128X1D')
         for idx in range(6):
             site.mask_sink(ram128, f'ADDR_C[{idx}]')
             ram128.remap_bel_pin_to_cell_pin('C6LUT', f'A{idx + 1}', f'A[{idx}]')
@@ -554,20 +554,20 @@ def cleanup_dram(top, site):
 
     if 'RAM128X1S' in lut_modes.values():
         if lut_modes['D'] == 'RAM128X1S' and lut_modes['C'] == 'RAM128X1S':
-            ram128 = site.maybe_get_bel('RAM128X1S_CD')
+            ram128 = site.bel_map.get('RAM128X1S_CD')
             for idx in range(6):
                 site.mask_sink(ram128, f'ADDR_C{idx}')
                 ram128.remap_bel_pin_to_cell_pin('C6LUT', f'A{idx + 1}', f'A{idx}')
 
         if 'B' in lut_modes.keys():
             if lut_modes['B'] == 'RAM128X1S' and lut_modes['A'] == 'RAM128X1S':
-                ram128 = site.maybe_get_bel('RAM128X1S_AB')
+                ram128 = site.bel_map.get('RAM128X1S_AB')
                 for idx in range(6):
                     site.mask_sink(ram128, f'ADDR_A{idx}')
                     ram128.remap_bel_pin_to_cell_pin('A6LUT', f'A{idx + 1}', f'A{idx}')
 
     if 'RAM256X1S' in lut_modes.values():
-        ram256 = site.maybe_get_bel('RAM256X1S')
+        ram256 = site.bel_map.get('RAM256X1S')
 
         site.mask_sink(ram256, 'AX')
         ram256.remap_bel_pin_to_cell_pin('F7AMUX', 'S0', 'A[6]')
@@ -583,7 +583,7 @@ def cleanup_dram(top, site):
             ram256.remap_bel_pin_to_cell_pin('A6LUT', f'A{idx + 1}', f'A[{idx}]')
 
     if 'RAM32M' in lut_modes['D']:
-        ram32m = site.maybe_get_bel('RAM32M')
+        ram32m = site.bel_map.get('RAM32M')
         assert ram32m is not None
 
         for lut in 'ABCD':
@@ -982,7 +982,7 @@ def process_slice(top, s):
                             # doesn't exist, this SRL is impossible and should
                             # not be emitted.
                             row_plus_1 = chr(ord(row) + 1)
-                            up_srl = site.maybe_get_bel(f'{row_plus_1}6SRL')
+                            up_srl = site.bel_map.get(f'{row_plus_1}6SRL')
                             if not up_srl:
                                 continue
 

@@ -167,7 +167,7 @@ def cleanup_hrow(top, site):
     "Cleans-up BUFHCE if one is configured as pass-thru"
 
     # Check if we have a BUFHCE
-    bel = site.maybe_get_bel("BUFHCE")
+    bel = site.bel_map.get("BUFHCE")
     if bel is None:
         return
 
@@ -227,22 +227,28 @@ def cleanup_hrow(top, site):
     bufhce_o_wire_pkey = site.site_wire_to_wire_pkey['O']
     bufhce_o_net = top.nets[bufhce_o_wire_pkey]
     assert None not in top.wires
-    clk_sinks = [(wire_pkey, get_node_pkey(wire_pkey))
-                 for wire_pkey in bufhce_o_net.route_wire_pkeys
-                 if wire_pkey not in top.nets and top.wire_pkey_to_wire.get(wire_pkey) in top.wires]
+    clk_sinks = {
+        wire_pkey: top.unrouted_sinks[wire_pkey]
+        for wire_pkey in bufhce_o_net.route_wire_pkeys
+        if wire_pkey not in top.nets and top.wire_pkey_to_wire.get(wire_pkey) in top.wires
+    }
 
-    # Get other sinks that are driven by the same source as the BUFHCE
-    # and store them
-    other_clk_sinks = [(w, get_node_pkey(w)) for w in bufhce_i_net.route_wire_pkeys
-                       if w != bufhce_i_wire_pkey and w not in top.nets
-                       and top.wire_pkey_to_wire.get(w) in top.wires]
+    # # Get other sinks that are driven by the same source as the BUFHCE
+    # # and store them
+    other_clk_sinks = {
+        w: top.unrouted_sinks[w]
+        for w in bufhce_i_net.route_wire_pkeys if w != bufhce_i_wire_pkey and w not in top.nets
+        and top.wire_pkey_to_wire.get(w) in top.wires
+    }
+
+    # interpreter(locals())
+
     # Identify the pip that bypasses the BUFHCE
     site_pin_map = make_site_pin_map(frozenset(site.site.site_pins))
     pip = f"{site.tile}.{site_pin_map['O']}.{site_pin_map['I']}"
 
     # Do not add the PIP to the active PIPs. Make a short between
     # BUFHCE input and output using the PIP instead.
-    top.shorted_nets[bufhce_o_wire_pkey] = bufhce_i_wire_pkey, pip
     top.source_to_sink_pip_map[bufhce_o_wire_pkey] = (bufhce_i_wire_pkey, pip)
 
     # Delete old nets
@@ -252,9 +258,9 @@ def cleanup_hrow(top, site):
     # Re-route the clock signal having the BUFHCE shorted. This will
     # create new net(s)
     old_nets = top.nets
-    clk_source = [(clk_source, bufhce_i_net.source_node_pkey)]
-    sinks = clk_sinks + other_clk_sinks
-    for sink_wire, src_wire in make_routes(sinks, clk_source, top):
+    clk_source = {clk_source: bufhce_i_net.source_node_pkey}
+    clk_sinks.update(other_clk_sinks)
+    for sink_wire, src_wire in make_routes(clk_sinks, clk_source, top):
         top.wire_assigns.remove_sink(sink_wire)
         top.wire_assigns.add_wire(sink_wire=sink_wire, src_wire=src_wire)
 

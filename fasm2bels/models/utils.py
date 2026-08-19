@@ -89,24 +89,18 @@ def escape_verilog_name(name):
     ...     'test')
     '\\\\test '
     """
-
     idx = name.rfind('[')
-    bus_idx = None
-    if idx != -1 and name[-1] == ']':
-        try:
-            bus_idx = int(name[idx + 1:-1])
-        except ValueError:
-            pass
+    if idx != -1 and name[-1] == ']' and name[idx + 1:-1].find(':') == -1:
+        return '\\' + name[:idx] + ' ' + name[idx:]
 
-    if bus_idx is None:
-        # Escape whole name
-        return '\\' + name + ' '
-
-    return '\\' + name[:idx] + ' ' + name[idx:]
+    # Escape whole name
+    return '\\' + name + ' '
 
 
 def unescape_verilog_name(name):
-    """ Unescapes verilog names.
+    """
+    Unescapes verilog names. Currently, all interchange objects remain unescaped.
+    Legacy function in case that changes.
 
     >>> s0 = '$abc$6513$auto$alumacc.cc:474:replace_alu$1259.B_buf[4]'
     >>> s1 = escape_verilog_name(s0)
@@ -127,11 +121,10 @@ def unescape_verilog_name(name):
     >>> assert s0 == s2
     >>> s2
     'test'
-
     """
-    # TODO: This is pretty terrible. Maybe defer usage of verilog.primitives calling escape_verilog_name?
     if name[0] != '\\':
         return name
+
     parts = name[1:].rsplit(' ', 1)
     return parts[0] + parts[1]
 
@@ -260,82 +253,3 @@ def pin_to_wire_and_idx(pin):
     else:
         assert pin[-1] == ']'
         return (pin[:idx], int(pin[idx + 1:-1]))
-
-
-def get_shift_for_feat(set_feature):
-    """ 
-    Get the shift for a set_feature.
-    """
-    value = set_feature.value
-    if value == 0:
-        return iter(())
-
-    start = set_feature.start
-    if start is None:
-        assert value == 1
-        assert set_feature.end is None
-        return iter([0])
-
-    if set_feature.end is None:
-        assert value == 1
-        return iter([start])
-
-    assert start is not None
-    assert start >= 0
-    assert set_feature.end >= start
-    shifts = [
-        address for address in range(start, set_feature.end + 1)
-        if ((value >> (address - start)) & 1)
-    ]
-    return iter(shifts)
-
-
-def _decode_multi_bit_feature(set_features, feature):
-    """
-    Decodes a "multi-bit" fasm feature. If not present returns 0.
-
-    >>> import fasm
-    >>> set_features=[
-    ...         fasm.SetFasmFeature(
-    ...             feature="VAL", start=0, end=10, value=682,
-    ...             value_format=None),
-    ...     ]
-    >>> _decode_multi_bit_feature(set_features, "VAL")
-    682
-    >>> set_features=[
-    ...         fasm.SetFasmFeature(
-    ...             feature="VAL", start=0, end=0, value=1,
-    ...             value_format=None),
-    ...         fasm.SetFasmFeature(
-    ...             feature="VAL", start=2, end=2, value=1,
-    ...             value_format=None),
-    ...     ]
-    >>> _decode_multi_bit_feature(set_features, "VAL")
-    5
-    >>> set_features=[
-    ...         fasm.SetFasmFeature(
-    ...             feature="VAL", start=0, end=1, value=2,
-    ...             value_format=None),
-    ...         fasm.SetFasmFeature(
-    ...             feature="VAL", start=2, end=3, value=3,
-    ...             value_format=None),
-    ...     ]
-    >>> _decode_multi_bit_feature(set_features, "VAL")
-    14
-    """
-    value = 0
-    for f in set_features:
-        if not f.value or f.feature != feature:
-            continue
-        start = f.start
-        if start is None:
-            value |= 1
-            continue
-        end = f.end
-        if end is None or start == end:
-            value |= (1 << start)
-            continue
-        mask = (2 << end) - 1  # Mask bits [end:0]
-        value |= (f.value << start) & mask
-
-    return value

@@ -26,7 +26,8 @@ import prjxray.db
 from prjxray.tile_segbits import PsuedoPipType
 
 from .database.connection_db_utils import (get_tile_name_from_wire, get_tile_wires, get_node_pkey,
-                                           get_wires_in_node, get_wire_in_tile_pkey)
+                                           get_wires_in_node, get_wire_in_tile_pkey,
+                                           get_tile_name_type)
 
 ZERO_NET = -1
 ONE_NET = -2
@@ -286,10 +287,8 @@ def find_downstream_node(wire_rows):
 class Net(object):
     """Object to present a net (e.g. a source and it sinks)."""
 
-    __slots__ = [
-        "source_wire_pkey", "source_node_pkey", "route_wire_pkeys", "parent_nodes",
-        "incoming_wire_map", "pips"
-    ]
+    __slots__ = ("source_wire_pkey", "source_node_pkey", "route_wire_pkeys", "parent_nodes",
+                 "incoming_wire_map", "pips")
 
     def __init__(self, source_wire_pkey, source_node_pkey):
         """Create a net.
@@ -390,16 +389,17 @@ class Net(object):
         alive_nodes = set()
 
         for node in (self.parent_nodes.keys() & sink_node_pkeys):
-            while node in self.parent_nodes:
+            alive_nodes.add(node)
+            node = self.parent_nodes.get(node)
+            while node is not None:
                 alive_nodes.add(node)
-                node = self.parent_nodes[node]
+                node = self.parent_nodes.get(node)
 
         dead_nodes = self.parent_nodes.keys() - alive_nodes
 
         for dead_node in dead_nodes:
             del self.parent_nodes[dead_node]
-            if dead_node in self.pips:
-                del self.pips[dead_node]
+            self.pips.pop(dead_node, None)
 
     def is_net_alive(self):
         """True if this net is connected to sinks.
@@ -441,16 +441,14 @@ class Net(object):
 
             yield TCL_LIST_CLOSE
 
-    def output_pips(self, out):
+    def output_pips(self):
         """Append list of pips from this net to list in out.
 
-        out (list) - List of append too.
+        Returns a list of pips: [tuple(tile, src, dest), ...]
 
         """
         # TODO: Output pips into route tree, rather than flat list.
-        for _, pip in self.pips.items():
-            tile, dest, src = pip.split(".")
-            out.append((tile, src, dest))
+        return [pip.split('.') for pip in self.pips.values()]
 
 
 def replace_tile(pip, phy_tile_pkey):
@@ -462,17 +460,17 @@ def replace_tile(pip, phy_tile_pkey):
     Returns pip string in form of "{tile_name}.{wire1}.{wire0}".
 
     """
-    _c.execute(
-        """
-        SELECT pt.name, tt.name 
-        FROM phy_tile pt
-        JOIN tile_type tt ON pt.tile_type_pkey = tt.pkey
-        WHERE pt.pkey = ?
-    """, (phy_tile_pkey, ))
+    # _c.execute(
+    #     """
+    #     SELECT pt.name, tt.name
+    #     FROM phy_tile pt
+    #     JOIN tile_type tt ON pt.tile_type_pkey = tt.pkey
+    #     WHERE pt.pkey = ?
+    # """, (phy_tile_pkey, ))
 
-    tile_name, tile_type = _c.fetchone()
-    assert pip.startswith(tile_type), (pip, tile_name, tile_type)
-    assert pip[len(tile_type)] == ".", (pip, tile_name)
+    # tile_name, tile_type = _c.fetchone()
+    tile_name, tile_type = get_tile_name_type(phy_tile_pkey)
+    assert pip.startswith(tile_type + "."), (pip, tile_name, tile_type)
     return tile_name + pip[len(tile_type):]
 
 
@@ -710,7 +708,7 @@ def init_sources(sources, net_map):
 
     #         print("//", wire_pkey, tile, name)
 
-    nets = {w: Net(w, n).expand_source_ppips(net_map) for w, n in sources}
+    nets = {w: Net(w, n).expand_source_ppips(net_map) for w, n in sources.items()}
 
     nets[ZERO_NET] = Net(ZERO_NET, ZERO_NET)
     nets[ONE_NET] = Net(ONE_NET, ONE_NET)
@@ -732,14 +730,14 @@ def make_routes(unrouted_sinks, unrouted_sources, module, allow_orphan_sinks=Fal
     """
     wire_pkey_to_wire = module.wire_pkey_to_wire
     source_to_sink_pip_map = module.source_to_sink_pip_map
-    assert all(w in wire_pkey_to_wire for w, _ in unrouted_sinks)
-    assert all(w in wire_pkey_to_wire for w, _ in unrouted_sources)
+    assert unrouted_sinks.keys() <= wire_pkey_to_wire.keys()
+    assert unrouted_sources.keys() <= wire_pkey_to_wire.keys()
 
     net_map = defaultdict(lambda: array.array('i'))
 
     nets = init_sources(unrouted_sources, net_map)
 
-    for wire_pkey, node_pkey in unrouted_sinks:
+    for wire_pkey, node_pkey in unrouted_sinks.items():
         if wire_pkey not in net_map:
             expand_sink(nets=nets,
                         net_map=net_map,
@@ -771,7 +769,8 @@ def make_routes(unrouted_sinks, unrouted_sources, module, allow_orphan_sinks=Fal
 
 def prune_antennas(nets, unrouted_sinks):
     """Prunes antenna routes from nets based on active sinks."""
-    active_sink_nodes = {wire_node[1] for wire_node in unrouted_sinks}
+    active_sink_nodes = set(unrouted_sinks.values())
 
     for net in nets.values():
+        net.route_wire_pkeys = None  # No longer used; free memory
         net.prune_antennas(active_sink_nodes)

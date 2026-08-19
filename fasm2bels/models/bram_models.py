@@ -21,7 +21,7 @@ import math
 import re
 
 from .verilog.primitives import Bel, Site
-from .utils import make_inverter_path, _decode_multi_bit_feature
+from .utils import make_inverter_path
 
 # (BEL property, fasm feature, is_feature_inverted, value_width)
 # Build as global so it isn't reconstructed for every BRAM site.
@@ -55,8 +55,9 @@ for idx in range(0x40):
     BRAM36_INIT_PARAMS.append((f"INIT_{idx + 0x40:02X}", [f"RAMB18_Y1.INIT_{idx:02X}"], False, 256))
 
 
-def get_init(features, loc_prefix, target_features, invert, width):
-    """Returns INIT argument for specified feature.
+def get_init(site, target_features, invert, width):
+    """
+    Returns INIT argument for specified feature.
 
     features: List of fasm.SetFeature objects
     loc_prefix (str): Location prefix for fasm feature.
@@ -66,15 +67,14 @@ def get_init(features, loc_prefix, target_features, invert, width):
     invert (bool): Controls whether output value should be bit inverted.
     width (int): Bit width of INIT value.
 
-    Returns int
-
+    Returns string f'{width}'h{value:0X}' 
     """
 
     assert width % len(target_features) == 0, (width, len(target_features))
 
     final_init = 0
     for idx, target_feature in enumerate(target_features):
-        init = _decode_multi_bit_feature(features, f'{loc_prefix}.{target_feature}')
+        init = site.decode_multi_bit_feature(target_feature)
 
         final_init |= init << idx * (width // len(target_features))
 
@@ -129,10 +129,10 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     """
     assert len(bram_sites) == 2
 
-    bram_y0 = bram_sites[0].maybe_get_bel("RAMB18E1")
+    bram_y0 = bram_sites[0].bel_map.get("RAMB18E1")
     assert bram_y0 is not None
 
-    bram_y1 = bram_sites[1].maybe_get_bel("RAMB18E1")
+    bram_y1 = bram_sites[1].bel_map.get("RAMB18E1")
     assert bram_y1 is not None
 
     matching_wires = (("WEA", 4), ("WEBWE", 8), ("ADDRARDADDR", 14), ("ADDRATIEHIGH", 2),
@@ -198,7 +198,7 @@ def clean_up_to_bram18(top, site):
     Note: Masked paths are still emitted for FIXED_ROUTE.
 
     """
-    bel = site.maybe_get_bel("RAMB18E1")
+    bel = site.bel_map.get("RAMB18E1")
     assert bel is not None
 
     for idx in range(2):
@@ -281,7 +281,7 @@ def clean_up_to_bram36(top, site):
     then masks/renames signals to match Verilog model.
 
     """
-    bel = site.maybe_get_bel("RAMB36E1")
+    bel = site.bel_map.get("RAMB36E1")
     assert bel is not None
 
     for idx in range(15):
@@ -486,10 +486,9 @@ def process_bram_site(top, features, set_features):
         return fifo_site_wire_map.get(wire_name, wire_name)
 
     # Parameters
-    prefix = f"{aparts[0]}.{aparts[1]}"
 
     for vparam, fparam, invert, width in BRAM18_INIT_PARAMS:
-        bel.parameters[vparam] = get_init(features, prefix, fparam, invert, width)
+        bel.parameters[vparam] = get_init(site, fparam, invert, width)
 
     bel.parameters["DOA_REG"] = int("DOA_REG" in set_features)
     bel.parameters["DOB_REG"] = int("DOB_REG" in set_features)
@@ -924,7 +923,7 @@ def process_bram36_site(top, features, set_features):
     # Parameters
 
     for vparam, fparam, invert, width in BRAM36_INIT_PARAMS:
-        bel.parameters[vparam] = get_init(features, aparts[0], fparam, invert, width)
+        bel.parameters[vparam] = get_init(site, fparam, invert, width)
 
     remap_init(bel.parameters)
 
@@ -1367,6 +1366,6 @@ def process_bram(conn, top, tile, features):
         for site in sites:
             if site is None:
                 continue
-            bram_bel = site.maybe_get_bel("RAMB18E1")
+            bram_bel = site.bel_map.get("RAMB18E1")
             if bram_bel is not None:
                 site.set_post_route_cleanup_function(clean_up_to_bram18)

@@ -58,7 +58,7 @@ def cleanup_ilogic(top, site):
     """
 
     # Check if we have an IDDR
-    bel = site.maybe_get_bel("IDDR")
+    bel = site.bel_map.get("IDDR")
     if bel is not None:
 
         # Check if the SR is const
@@ -90,7 +90,7 @@ def cleanup_ilogic(top, site):
 
     # Check if we have an ODDR for OQ/TQ
     for oddr in ["ODDR_OQ", "ODDR_TQ"]:
-        bel = site.maybe_get_bel(oddr)
+        bel = site.bel_map.get(oddr)
         if bel is not None:
 
             # Check if the SR is const
@@ -222,7 +222,7 @@ def process_iserdes(top, site, idelay_site=None):
     }
 
     # Isolate config features, only one of them can be set.
-    set_features = set([f.feature for f in site.set_features if f.value])
+    set_features = site.set_features
     set_config_features = set_features & config_features
 
     assert len(set_config_features) == 1, set_config_features

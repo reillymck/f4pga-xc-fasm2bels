@@ -21,7 +21,7 @@ Different ways to represent connections between verilog primitives.
 """
 from collections import defaultdict
 
-from ..utils import unescape_verilog_name, merge_exclusive_dicts
+from ..utils import merge_exclusive_dicts
 
 
 class ConnectionModel(object):
@@ -125,8 +125,7 @@ class Wire(ConnectionModel):
         yield (None, self.wire)
 
     def output_interchange(self, parent_cell, instance_name, port, idx=None):
-        net_name = unescape_verilog_name(self.__str__())
-
+        net_name = str(self)
         if net_name == "1'b1":
             net_name = ConnectionModel.CONSTANT_NETS[1]
         elif net_name == "1'b0":
@@ -183,6 +182,8 @@ class WireAssignsBimap():
 
     """
 
+    __slots__ = ('sink_to_source_wires', 'source_to_sink_wires')
+
     def __init__(self):
         self.sink_to_source_wires = defaultdict(set)
         self.source_to_sink_wires = defaultdict(set)
@@ -197,17 +198,14 @@ class WireAssignsBimap():
         self.sink_to_source_wires[sink_wire].add(src_wire)
         self.source_to_sink_wires[src_wire].add(sink_wire)
 
-    def yield_wires(self):
+    def __iter__(self):
         """
-        Yields (sink, source) pairs.
+        Returns a generator yielding (sink, source) pairs.
 
-        AssertionError : If multiple sources are currently defined for
+        ValueError : If multiple sources are currently defined for
         this sink.
         """
-        for sink_wire, source_wires in self.sink_to_source_wires.items():
-            assert len(source_wires) == 1, (sink_wire, source_wires)
-
-            yield sink_wire, list(source_wires)[0]
+        return ((sink, src) for sink, (src, ) in self.sink_to_source_wires.items())
 
     def is_sink(self, wire):
         """ Is the wire a sink wire? """
