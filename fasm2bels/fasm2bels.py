@@ -44,7 +44,6 @@ import sys
 import tempfile
 import json
 import os
-import tracemalloc
 
 gc.disable()
 
@@ -55,10 +54,6 @@ from prjxray import fasm_disassembler
 from prjxray import bitstream
 from rr_graph.capnp import graph2 as capnp_graph2
 import prjxray.db
-
-TRACEMEM = os.environ.get('FASM2BELS_TRACEMEM', '0') == '1'
-if TRACEMEM:
-    tracemalloc.start()  # Start tracing memory allocations
 
 from .net_map import create_net_list
 
@@ -579,27 +574,11 @@ def main():
         del csv_reader
 
     ####################### Begin Fasm2bels Processing ########################
-    if TRACEMEM:
-        mems = []
-        current, init_peak = tracemalloc.get_traced_memory()
-        start_snapshot = tracemalloc.take_snapshot()
-        print(f"Initial Mem Peak: {init_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
-        tracemalloc.stop()
-        tracemalloc.start()
-        mems.append((init_peak, start_snapshot, "Initial"))
     tiles = defaultdict(list)
     for ln in fasm.parse_fasm_filename(args.fasm_file):
         if ln.set_feature:
             tile, set_feature = process_set_feature(top, ln.set_feature)
             tiles[tile].append(set_feature)
-
-    if TRACEMEM:
-        current, fasm_peak = tracemalloc.get_traced_memory()
-        fasm_snapshot = tracemalloc.take_snapshot()
-        print(f"Fasm Mem Peak: {fasm_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
-        tracemalloc.stop()
-        tracemalloc.start()
-        mems.append((fasm_peak, fasm_snapshot, "Fasm"))
 
     for tile, tile_features in tiles.items():
         process_tile(top, tile, tile_features)
@@ -626,23 +605,7 @@ def main():
         get_wire_in_tile_pkey.cache_clear()
         get_tile_type_pkey.cache_clear()
 
-    if TRACEMEM:
-        current, tile_peak = tracemalloc.get_traced_memory()
-        tile_snapshot = tracemalloc.take_snapshot()
-        print(f"Tile Mem Peak: {tile_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
-        tracemalloc.stop()
-        tracemalloc.start()
-        mems.append((tile_peak, tile_snapshot, "Tile"))
-
     top.make_routes(args.allow_orphan_sinks)
-
-    if TRACEMEM:
-        current, routes_peak = tracemalloc.get_traced_memory()
-        routes_snapshot = tracemalloc.take_snapshot()
-        print(f"Routes Mem Peak: {routes_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
-        tracemalloc.stop()
-        tracemalloc.start()
-        mems.append((routes_peak, routes_snapshot, "Routes"))
 
     # Free up memory if not needed for interchange output
     if not args.logical_netlist:
@@ -666,24 +629,10 @@ def main():
 
     ####################### Render Outputs ####################################
     top.finalize()
-
-    if TRACEMEM:
-        current, cleanup_peak = tracemalloc.get_traced_memory()
-        cleanup_snapshot = tracemalloc.take_snapshot()
-        print(
-            f"Cleanup Mem Peak: {cleanup_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB.")
-        tracemalloc.stop()
-        tracemalloc.start()
-        mems.append((cleanup_peak, cleanup_snapshot, "Cleanup"))
-
     if args.logical_netlist:  # Do this first to free up memory not needed for verilog/xdc output
         schema_dir = args.interchange_capnp_schema_dir
-        with open(args.logical_netlist, 'wb') as f_log, \
-                open(args.physical_netlist, 'wb') as f_phys, \
-                open(args.interchange_xdc, 'w') as f_xdc:
-            res = output_interchange(top, schema_dir, args.part, f_log, f_phys, f_xdc)
-            if TRACEMEM:
-                mems.append(res)
+        output_interchange(top, schema_dir, args.part, args.logical_netlist, args.physical_netlist,
+                           args.interchange_xdc)
 
     if args.verilog_file:
         with open(args.verilog_file, 'w') as f:
@@ -694,24 +643,6 @@ def main():
             f.writelines(top.output_nets())
             f.writelines(top.output_disabled_drcs())
             f.writelines(top.output_extra_tcl())
-
-    if TRACEMEM:
-        current, output_peak = tracemalloc.get_traced_memory()
-        # Take a snapshot of all memory allocations
-        output_snapshot = tracemalloc.take_snapshot()
-        # Optional: stop tracing
-        tracemalloc.stop()
-        print(
-            f"Output Mem Peak: {output_peak / 10**6:.2f} MB. Current usage: {current / 10**6:.2f} MB."
-        )
-        mems.append((output_peak, output_snapshot, "Output"))
-        sorted_mems = sorted(mems, key=lambda x: x[0], reverse=True)
-        for peak_mem, snapshot, label in sorted_mems:
-            print(f"{label} Peak Memory Usage: {peak_mem / 10**6:.2f} MB")
-            # Display the top 25 memory allocations for this snapshot
-            top_stats = snapshot.statistics('lineno')
-            for stat in top_stats[:25]:
-                print(str(stat).replace('/home/reilly/retime/third_party/fasm2bels/', ''))
 
     from .database.connection_db_utils import get_wire_in_tile_pkey, get_tile_type_pkey
     for func in (get_tile_wires, get_wire_in_tile_pkey, get_tile_type_pkey, get_named_tile_wires):

@@ -18,10 +18,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections import defaultdict
-import os
-import tracemalloc
-
-TRACEMEM = os.environ.get('FASM2BELS_TRACEMEM', '0') == '1'
 
 from fpga_interchange.interchange_capnp import Interchange, write_capnp_file
 from fpga_interchange.logical_netlist import LogicalNetlist, Library, Cell, \
@@ -30,6 +26,7 @@ from fpga_interchange.physical_netlist import Placement, PhysicalPip, \
         PhysicalBelPin, PhysicalSitePin, PhysicalSitePip, PhysicalNetlist, \
         PhysicalNetType
 from ..models.utils import make_bus
+from ..models.verilog.primitives import Site
 from ..database.connection_db_utils import maybe_get_pip_wires, get_node_from_site_pins
 
 EMPTY_SET = frozenset()
@@ -155,11 +152,12 @@ def add_site_routing_children(site_name, parent_obj, children, site_routing, inv
         children1 = site_routing.get(child, None)
         if children1 is None:
             continue
-
-        if child[0] == 'inverter':
+        child_tuple = Site._SITE_ROUTING_TUPLES[child]
+        if child_tuple[0] == 'inverter':
             if inverted_root is not None:
                 for child2 in children1:
-                    obj = convert_tuple_to_object(site_name, child2)
+                    child2_tuple = Site._SITE_ROUTING_TUPLES[child2]
+                    obj = convert_tuple_to_object(site_name, child2_tuple)
                     inverted_root.append(obj)
 
                     # Continue to descend, but no more inverted root.
@@ -175,7 +173,7 @@ def add_site_routing_children(site_name, parent_obj, children, site_routing, inv
                 add_site_routing_children(site_name, parent_obj, children1, site_routing,
                                           inverted_root)
         else:
-            obj = convert_tuple_to_object(site_name, child)
+            obj = convert_tuple_to_object(site_name, child_tuple)
             parent_obj.branches.append(obj)
 
             add_site_routing_children(site_name, obj, children1, site_routing, inverted_root)
@@ -205,7 +203,7 @@ def output_site_routing(site, net_roots, site_routing, constant_nets):
 
     site_name = site.name
     for root, net_name in net_roots.items():
-        root_obj = convert_tuple_to_object(site_name, root)
+        root_obj = convert_tuple_to_object(site_name, Site._SITE_ROUTING_TUPLES[root])
         children = site_routing.get(root, None)
         if children is not None:
             add_site_routing_children(site_name, root_obj, children, site_routing,
@@ -216,13 +214,13 @@ def output_site_routing(site, net_roots, site_routing, constant_nets):
     return nets
 
 
-def create_site_routing(site, top, parent_cell, sub_cell_nets):
+def create_site_routing(site, top, logical_net_names, sub_cell_nets):
     """ Convert site routing to Physical* nets.
 
     top : Module
 
-    parent_cell : logical_netlist.Cell
-        Cell that contains this Bel.
+    logical_net_names : logical_netlist.Cell.cell_pin_net_lookup : dict
+        Net name lookup for the parent cell of this BEL
 
     Returns dict of nets to Physical* objects that represent the site
     local sources for that net.
@@ -255,17 +253,18 @@ def create_site_routing(site, top, parent_cell, sub_cell_nets):
     dest_to_src = {}
 
     for parent, children in site.site_routing.items():
-        if parent[0] == 'bel_pin':
+        if Site._SITE_ROUTING_TUPLES[parent][0] == 'bel_pin':
             bel_pins.add(parent)
 
         for child in children:
-            if child[0] == 'bel_pin':
+            if Site._SITE_ROUTING_TUPLES[child][0] == 'bel_pin':
                 bel_pins.add(child)
 
-            if child in dest_to_src:
-                assert dest_to_src[child] == parent, (child, parent, dest_to_src[child])
-
-            dest_to_src[child] = parent
+            src = dest_to_src.get(child)
+            if src is not None:
+                assert src == parent, (child, parent, src)
+            else:
+                dest_to_src[child] = parent
 
     # At this point, the root of each site routing net needs to be
     # identied, and for each root the net name needs to be determined.
@@ -288,29 +287,30 @@ def create_site_routing(site, top, parent_cell, sub_cell_nets):
     # If the bel pin is a sink, it will source from another site routing
     # tuple.
     for bel_pin_key in bel_pins:
-        site_routing_type, bel_name, bel_pin, direction = bel_pin_key
-        assert site_routing_type == 'bel_pin'
+        bel_tuple = Site._SITE_ROUTING_TUPLES[bel_pin_key]
 
-        if direction == 'site_source':
+        if bel_tuple[3] == 'site_source':
             continue
+
+        bel_name = bel_tuple[1]
 
         # If the bel_name isn't in the bel_map, this site routing is
         # likely dead, so ignore it.
         if bel_name not in bel_map:
             continue
 
+        bel_pin = bel_tuple[2]
         bel = bel_map[bel_name]
         instance_name = instance_names[bel_name]
 
         # If no BEL pin -> Cell pin mapping has been made, this site
         # routing is also likely dead, so ignore it.
-        key = bel_name, bel_pin
-        if key not in bel.bel_pins_to_cell_pins:
+        cell_pin = bel.bel_pins_to_cell_pins.get((bel_name, bel_pin), None)
+        if cell_pin is None:
             continue
 
         # Map the BEL pin back to a net name.
-        cell_pin = bel.bel_pins_to_cell_pins[bel_name, bel_pin]
-        net_name = parent_cell.get_net_name(instance_name, cell_pin)
+        net_name = logical_net_names.get((instance_name, cell_pin), None)
 
         # In the event there is physical BELs in play, also get the
         # physical net name to be used.
@@ -334,16 +334,19 @@ def create_site_routing(site, top, parent_cell, sub_cell_nets):
 
         # Walk back to the source in the site routing graph.
         key = bel_pin_key
-        while key in dest_to_src:
-            key = dest_to_src[key]
+        child_key = dest_to_src.get(key)
+        while child_key is not None:
+            key = child_key
+            child_key = dest_to_src.get(key)
 
         # Create a map from BEL pin to net root within the site.
         bel_pin_to_net_root[bel_pin_key] = key
 
         # Check that the net name for this BEL pin matches the previous
         # net name or store it.
-        if key in net_roots:
-            assert net_roots[key] == net_name, (key, net_roots[key], net_name)
+        known_name = net_roots.get(key)
+        if known_name is not None:
+            assert known_name == net_name, (key, known_name, net_name)
         else:
             net_roots[key] = net_name
 
@@ -351,9 +354,6 @@ def create_site_routing(site, top, parent_cell, sub_cell_nets):
     # final_net_names.
     final_net_names = top.final_net_names
     for bel_pin_key in bel_pins:
-        site_routing_type, bel_name, bel_pin, direction = bel_pin_key
-        assert site_routing_type == 'bel_pin'
-
         if bel_pin_key not in bel_pin_to_net_root:
             continue
 
@@ -363,13 +363,18 @@ def create_site_routing(site, top, parent_cell, sub_cell_nets):
 
         net_name = net_roots[root_key]
 
-        if bel_name not in bel_map:
+        bel_tuple = Site._SITE_ROUTING_TUPLES[bel_pin_key]
+        bel_name = bel_tuple[1]
+        bel_pin = bel_tuple[2]
+
+        bel = bel_map.get(bel_name)
+        if bel is None:
             continue
 
-        bel = bel_map[bel_name]
         key = (id(bel), bel.bel_pins_to_cell_pins[bel_name, bel_pin])
-        if key in final_net_names:
-            assert final_net_names[key] == net_name
+        known_name = final_net_names.get(key)
+        if known_name is not None:
+            assert known_name == net_name
         else:
             final_net_names[key] = net_name
 
@@ -680,35 +685,13 @@ def create_top_level_ports(top_cell, top, port_list, direction):
                 top_cell.connect_net_to_cell_port(net_name, wire, idx=idx)
 
 
-def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
-    """ Output FPGA interchange from top level Module class object.
-
-    top (Module) - Top level module.
-    capnp_folder (str) - Path to the interchange capnp folder
-    part (str) - Part for physical netlist.
-    f_logical (file-like) - File to output logical_netlist.Netlist.
-    f_physical (file-like) - File to output physical_netlist.PhysNetlist.
-
-    """
-    interchange = Interchange(capnp_folder)
-
+def output_logical_netlist(top, f_logical, interchange, constant_nets):
+    """ Output logical netlist from top level Module class object. """
     hdi_primitives = Library('hdi_primitives')
     work = Library('work')
     libraries = {hdi_primitives.name: hdi_primitives, work.name: work}
 
     top_cell = Cell(top.name)
-
-    # Create source cells for constant nets.  They are required to have some
-    # name, so give them one.
-    #
-    # TODO: Iterate net names on this?  This feels wrong/weird.  Need to
-    # handle net name collisions?
-    constant_nets = {
-        0: "GLOBAL_LOGIC0",
-        1: "GLOBAL_LOGIC1",
-    }
-
-    top.constant_nets = constant_nets
 
     top_cell.add_cell_instance(name='VCC', cell_name="VCC")
     top_cell.add_net(constant_nets[1])
@@ -842,6 +825,10 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
     ).convert_to_capnp(interchange)
     write_capnp_file(logical_netlist, f_logical)
 
+    return top_cell.cell_pin_net_lookup
+
+
+def output_phy_netlist(interchange, top, part, f_physical, logical_net_names, constant_nets):
     physical_netlist = PhysicalNetlist(part=part)
 
     site_type_pins = {}
@@ -915,7 +902,7 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
             # Note: Calling create_site_routing must be done before
             # output_interchange_nets to ensure that Bel.final_net_names gets
             # populated, as that is computed during Site.output_site_routing.
-            tmp_roots = create_site_routing(site, top, top_cell, sub_cell_nets)
+            tmp_roots = create_site_routing(site, top, logical_net_names, sub_cell_nets)
             new_nets = output_site_routing(site.site, tmp_roots, site.site_routing, constant_nets)
 
             for site_pin, site_type_pin in site.site_type_pins.items():
@@ -954,15 +941,32 @@ def output_interchange(top, capnp_folder, part, f_logical, f_physical, f_xdc):
     phys_netlist_capnp = physical_netlist.convert_to_capnp(interchange)
     write_capnp_file(phys_netlist_capnp, f_physical)
 
-    for l in top.output_extra_tcl():
-        print(l, file=f_xdc)
 
-    if TRACEMEM:
-        current, cleanup_peak = tracemalloc.get_traced_memory()
-        cleanup_snapshot = tracemalloc.take_snapshot()
-        print(
-            f"Interchange Mem Peak: {cleanup_peak / 10**6:.2f} MB. Current: {current / 10**6:.2f} MB."
-        )
-        tracemalloc.stop()
-        tracemalloc.start()
-        return (cleanup_peak, cleanup_snapshot, "Interchange")
+def output_interchange(top, capnp_folder, part, logical, physical, xdc):
+    """ 
+    Output FPGA interchange from top level Module class object.
+
+    top (Module) - Top level module.
+    capnp_folder (str) - Path to the interchange capnp folder
+    part (str) - Part for physical netlist.
+    """
+    interchange = Interchange(capnp_folder)
+    # Create source cells for constant nets.  They are required to have some
+    # name, so give them one.
+    #
+    # TODO: Iterate net names on this?  This feels wrong/weird.  Need to
+    # handle net name collisions?
+    constant_nets = {
+        0: "GLOBAL_LOGIC0",
+        1: "GLOBAL_LOGIC1",
+    }
+
+    top.constant_nets = constant_nets
+    with open(logical, 'wb') as f_logical:
+        logical_net_names = output_logical_netlist(top, f_logical, interchange, constant_nets)
+
+    with open(physical, 'wb') as f_physical:
+        output_phy_netlist(interchange, top, part, f_physical, logical_net_names, constant_nets)
+
+    with open(xdc, 'w') as f_xdc:
+        f_xdc.writelines(top.output_extra_tcl())

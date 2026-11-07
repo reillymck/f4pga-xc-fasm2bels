@@ -313,47 +313,57 @@ def decode_dram(site):
         return {'D': 'RAM64M'}
     elif all_ram and all_small:
         return {'D': 'RAM32M'}
-    else:
-        # Remaining modes:
-        # RAM32X1S, RAM32X1D, RAM64X1S, RAM64X1D
-        remaining = set('ABCD')
 
-        for lut in 'AC':
-            if lut_ram[lut] and di[lut]:
+    # Remaining modes:
+    # RAM32X1S, RAM32X1D, RAM64X1S, RAM64X1D
+    remaining = set('ABCD')
+
+    for lut in 'AC':
+        if lut_ram[lut] and di[lut]:
+            remaining.remove(lut)
+
+            if lut_small[lut]:
+                lut_modes[lut] = 'RAM32X1S'
+            else:
+                lut_modes[lut] = 'RAM64X1S'
+
+    for lut in 'BD':
+        if not lut_ram[lut]:
+            continue
+
+        minus_one = chr(ord(lut) - 1)
+        if minus_one in remaining:
+            if lut_ram[minus_one]:
                 remaining.remove(lut)
-
+                remaining.remove(minus_one)
                 if lut_small[lut]:
-                    lut_modes[lut] = 'RAM32X1S'
+                    lut_modes[lut] = 'RAM32X1D'
+                    lut_modes[minus_one] = 'RAM32X1D'
                 else:
-                    lut_modes[lut] = 'RAM64X1S'
+                    lut_modes[lut] = 'RAM64X1D'
+                    lut_modes[minus_one] = 'RAM64X1D'
 
-        for lut in 'BD':
-            if not lut_ram[lut]:
-                continue
+        if lut in remaining:
+            remaining.remove(lut)
+            if lut_small[lut]:
+                lut_modes[lut] = 'RAM32X1S'
+            else:
+                lut_modes[lut] = 'RAM64X1S'
 
-            minus_one = chr(ord(lut) - 1)
-            if minus_one in remaining:
-                if lut_ram[minus_one]:
-                    remaining.remove(lut)
-                    remaining.remove(minus_one)
-                    if lut_small[lut]:
-                        lut_modes[lut] = 'RAM32X1D'
-                        lut_modes[minus_one] = 'RAM32X1D'
-                    else:
-                        lut_modes[lut] = 'RAM64X1D'
-                        lut_modes[minus_one] = 'RAM64X1D'
+    for lut in remaining:
+        lut_modes[lut] = 'LUT'
 
-            if lut in remaining:
-                remaining.remove(lut)
-                if lut_small[lut]:
-                    lut_modes[lut] = 'RAM32X1S'
-                else:
-                    lut_modes[lut] = 'RAM64X1S'
+    return lut_modes
 
-        for lut in remaining:
-            lut_modes[lut] = 'LUT'
 
-        return lut_modes
+_ff_bel_ret = {
+    (False, False, False): ('FDPE', 'C', 'CE', 'PRE'),
+    (True, False, False): ('FDSE', 'C', 'CE', 'S'),
+    (True, False, True): ('FDRE', 'C', 'CE', 'R'),
+    (False, False, True): ('FDCE', 'C', 'CE', 'CLR'),
+    (False, True, True): ('LDCE', 'G', 'GE', 'CLR'),
+    (False, True, False): ('LDPE', 'G', 'GE', 'PRE'),
+}
 
 
 def ff_bel(site, lut, ff5):
@@ -377,14 +387,7 @@ def ff_bel(site, lut, ff5):
     if latch:
         assert not ffsync
 
-    return {
-        (False, False, False): ('FDPE', 'C', 'CE', 'PRE', init),
-        (True, False, False): ('FDSE', 'C', 'CE', 'S', init),
-        (True, False, True): ('FDRE', 'C', 'CE', 'R', init),
-        (False, False, True): ('FDCE', 'C', 'CE', 'CLR', init),
-        (False, True, True): ('LDCE', 'G', 'GE', 'CLR', init),
-        (False, True, False): ('LDPE', 'G', 'GE', 'PRE', init),
-    }[(ffsync, latch, zrst)]
+    return (_ff_bel_ret[(ffsync, latch, zrst)], init)
 
 
 def cleanup_carry4(top, site):
@@ -592,22 +595,26 @@ def cleanup_dram(top, site):
 
 
 def cleanup_o6(top, site):
-    lut_modes = decode_dram(site)
-
+    to_check = []
     for lut in 'ABCD':
+        if site.has_feature(f'{lut}OUTMUX.O6'):
+            continue
+
+        if top.find_sinks_from_source(site, lut):
+            continue
+
+        to_check.append(lut)
+
+    if not to_check:
+        return
+
+    lut_modes = decode_dram(site)
+    for lut in to_check:
         if lut not in lut_modes or lut_modes[lut] != 'LUT':
             continue
 
-        used = False
-        for _ in top.find_sinks_from_source(site, lut):
-            used = True
-
-        if site.has_feature(f'{lut}OUTMUX.O6'):
-            used = True
-
-        if not used:
-            key = ('site_pip', f'{lut}USED', '0')
-            site.prune_site_routing(key)
+        key = ('site_pip', f'{lut}USED', '0')
+        site.prune_site_routing(key)
 
 
 def cleanup_slice(top, site):
@@ -1617,7 +1624,7 @@ def process_slice(top, s):
                 site.has_feature(f'{lut}5FFMUX.IN_A') or \
                 site.has_feature(f'{lut}5FFMUX.IN_B'):
             # 5FF in use, emit
-            name, clk, ce, sr, init = ff_bel(site, lut, ff5=True)
+            (name, clk, ce, sr), init = ff_bel(site, lut, ff5=True)
             ff5 = Bel(name, f'{lut}5_{name}')
             ff5_bels[lut] = ff5
             ff5.set_bel(lut + '5FF')
@@ -1656,7 +1663,7 @@ def process_slice(top, s):
             site.add_bel(ff5)
 
     for lut in 'ABCD':
-        name, clk, ce, sr, init = ff_bel(site, lut, ff5=False)
+        (name, clk, ce, sr), init = ff_bel(site, lut, ff5=False)
         ff = Bel(name, f'{lut}_{name}')
         ff.set_bel(lut + 'FF')
 

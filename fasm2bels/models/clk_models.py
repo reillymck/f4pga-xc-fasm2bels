@@ -17,49 +17,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from collections import defaultdict
 import re
 
-from ..database.connection_db_utils import get_node_pkey
 from .verilog.primitives import Bel, Site
 from .utils import make_inverter_path, make_site_pin_map
 from fasm2bels.make_routes import make_routes, ZERO_NET, ONE_NET
-
-
-def interpreter(local=None):
-    """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
-    import atexit
-    import code
-    import os
-    import readline
-    import rlcompleter
-    if local is None:
-        local = globals().copy()
-    else:
-        local.update(globals())
-
-    completer = rlcompleter.Completer(local)
-
-    # Enable tab completion
-    # Define the history file path
-    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
-
-    # Read existing history if available
-    try:
-        readline.read_history_file(history_file)
-    except FileNotFoundError:
-        pass
-
-    # Set the maximum number of lines in the history file
-    readline.set_history_length(50)
-
-    # Register a function to write the history on exit
-    atexit.register(readline.write_history_file, history_file)
-
-    # Enable tab completion
-    readline.set_completer(completer.complete)
-    readline.parse_and_bind("tab: complete")
-    code.interact(local=local)
-
 
 BUFHCE_RE = re.compile('BUFHCE_X([0-9]+)Y([0-9]+)')
 
@@ -286,34 +249,24 @@ def cleanup_hrow(top, site):
 
 
 def process_hrow(conn, top, tile, features):
-    bufhs = {}
+    bufhs = defaultdict(set)
     for f in features:
+        if f.value == 0:
+            continue
+
         parts = f.feature.split('.')
 
         if parts[1] != 'BUFHCE':
             continue
 
-        if parts[2] not in bufhs:
-            bufhs[parts[2]] = []
+        bufhs[parts[2]].add('.'.join(parts[3:]))
 
-        bufhs[parts[2]].append(f)
-
-    for bufh, features in bufhs.items():
-        set_features = set()
-
-        for f in features:
-            if f.value == 0:
-                continue
-
-            parts = f.feature.split('.')
-
-            set_features.add('.'.join(parts[3:]))
-
+    for bufh, set_features in bufhs.items():
         if 'IN_USE' not in set_features:
             continue
 
-        bufhce_site = get_bufhce_site(top.db, top.grid, tile, features[0].feature.split('.')[2])
-        site = Site(features, site=bufhce_site)
+        bufhce_site = get_bufhce_site(top.db, top.grid, tile, bufh)
+        site = Site(None, site=bufhce_site, tile=tile)
 
         bel = Bel('BUFHCE')
         bel.set_bel('BUFHCE')

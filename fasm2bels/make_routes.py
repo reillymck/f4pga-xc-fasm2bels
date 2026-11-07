@@ -252,16 +252,29 @@ def descend_fixed_route(source_node_pkey, fixed_route, incoming_wire_map, source
         descend_fixed_route(next_node_pkey, fixed_route, incoming_wire_map, source_to_sink_node_map)
 
 
+# def output_builder(fixed_route):
+#     yield TCL_LIST_OPEN
+
+#     for i in fixed_route:
+#         if type(i) is list:
+#             yield from output_builder(i)
+#         else:
+#             yield i
+
+#     yield TCL_LIST_CLOSE
+
+
 def output_builder(fixed_route):
-    yield TCL_LIST_OPEN
-
-    for i in fixed_route:
+    output = [TCL_LIST_OPEN]
+    while fixed_route:
+        i = fixed_route.pop(0)
         if type(i) is list:
-            yield from output_builder(i)
+            fixed_route = i + fixed_route
         else:
-            yield i
+            output.append(i)
 
-    yield TCL_LIST_CLOSE
+    output.append(TCL_LIST_CLOSE)
+    return output
 
 
 def find_downstream_node(wire_rows):
@@ -303,7 +316,7 @@ class Net(object):
 
         self.source_wire_pkey = source_wire_pkey
         self.source_node_pkey = source_node_pkey
-        self.route_wire_pkeys = set()
+        self.route_wire_pkeys = array.array('i')
         self.parent_nodes = {}
         self.incoming_wire_map = {}
         self.pips = {}
@@ -330,8 +343,8 @@ class Net(object):
         pip (str): Name of pip that connects this node to it's parent node.
             Pip format is "{tile_name}.{wire1}.{wire0}".
         """
-        # if DEBUG:
-        #     print(f"// sink node {node_pkey} connected to source {self.source_wire_pkey}")
+        if DEBUG:
+            print(f"// sink node {node_pkey} connected to source {self.source_wire_pkey}")
 
         if incoming_wire_pkey is not None:
             assert node_pkey not in self.incoming_wire_map, node_pkey
@@ -343,11 +356,11 @@ class Net(object):
         self.parent_nodes[node_pkey] = parent_node_pkey
 
         src = self.source_wire_pkey
-        route_wires = self.route_wire_pkeys
+        route_append = self.route_wire_pkeys.append
         for row in wire_rows:
             wire_pkey = row[0]
             net_map[wire_pkey].append(src)
-            route_wires.add(wire_pkey)
+            route_append(wire_pkey)
 
     def expand_source_ppips(self, net_map):
         """Propigate net downstream through trival PPIP connections."""
@@ -355,7 +368,7 @@ class Net(object):
         source_node_pkey = self.source_node_pkey
         parents = self.parent_nodes
         pips = self.pips
-        route_wires = self.route_wire_pkeys
+        route_append = self.route_wire_pkeys.append
         wire_rows = get_wires_in_node(source_node_pkey)
         parents[source_node_pkey] = None
 
@@ -365,7 +378,7 @@ class Net(object):
         while source_node_pkey is not None:
             new_row = get_wires_in_node(source_node_pkey)
             wire_rows += new_row
-            self.parent_nodes[source_node_pkey] = parent_node_pkey
+            parents[source_node_pkey] = parent_node_pkey
             if pip is not None:
                 pips[source_node_pkey] = pip
             parent_node_pkey = source_node_pkey
@@ -374,7 +387,7 @@ class Net(object):
         for row in wire_rows:
             wire_pkey = row[0]
             net_map[wire_pkey].append(root_wire_pkey)
-            route_wires.add(wire_pkey)
+            route_append(wire_pkey)
 
         return self
 
@@ -425,21 +438,35 @@ class Net(object):
             descend_fixed_route(self.source_node_pkey, fixed_route, self.incoming_wire_map,
                                 source_to_sink_node_map)
 
-            yield from output_builder(fixed_route)
+            # yield from output_builder(fixed_route)
+            return output_builder(fixed_route)
 
         else:
-            yield TCL_LIST_OPEN
-
+            output = [TCL_LIST_OPEN]
             for source_node in source_to_sink_node_map[self.source_wire_pkey]:
-                yield "("
+                output.append("(")
                 fixed_route = []
                 descend_fixed_route(source_node, fixed_route, self.incoming_wire_map,
                                     source_to_sink_node_map)
-                yield from output_builder(fixed_route)
+                output.extend(output_builder(fixed_route))
 
-                yield ")"
+                output.append(")")
 
-            yield TCL_LIST_CLOSE
+            output.append(TCL_LIST_CLOSE)
+            return output
+
+            # yield TCL_LIST_OPEN
+
+            # for source_node in source_to_sink_node_map[self.source_wire_pkey]:
+            #     yield "("
+            #     fixed_route = []
+            #     descend_fixed_route(source_node, fixed_route, self.incoming_wire_map,
+            #                         source_to_sink_node_map)
+            #     yield from output_builder(fixed_route)
+
+            #     yield ")"
+
+            # yield TCL_LIST_CLOSE
 
     def output_pips(self):
         """Append list of pips from this net to list in out.

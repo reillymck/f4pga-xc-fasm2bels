@@ -31,13 +31,13 @@ $(TOP_DIR)/third_party/make-env/conda.mk: $(TOP_DIR)/.gitmodules
 -include $(TOP_DIR)/third_party/make-env/conda.mk
 
 format: ${PYTHON_SRCS}
-	$(IN_CONDA_ENV) yapf -i ${FASM2BELS_PYTHON_SRCS} setup.py
+	$(IN_CONDA_ENV) yapf --style='{based_on_style: pep8, column_limit: 100}' -p -i ${FASM2BELS_PYTHON_SRCS} setup.py
 
 build:
 	cd third_party/prjxray; make ALLOW_ROOT=1 build -j$(nproc)
 
 test-py:
-	$(IN_CONDA_ENV) cd tests; PYTHONPATH=../ python -m unittest
+	$(IN_CONDA_ENV) cd tests; PYTHONPATH=../ python -m unittest -f
 	$(IN_CONDA_ENV) python -m doctest ./fasm2bels/lib/parse_xdc.py
 
 .PHONY: clean env build test-py

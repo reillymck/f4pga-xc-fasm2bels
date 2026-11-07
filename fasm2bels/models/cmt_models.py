@@ -113,6 +113,13 @@ BANDWIDTH_LOOKUP = {
     }
 }
 
+# [(cell_pin, bel_pin), ...]
+DO_SRCS = [(f'DO[{i}]', f'DO{i}') for i in range(16)]
+
+DADDR_SINKS = [(f'DADDR[{i}]', f'DADDR{i}') for i in range(7)]
+
+DI_SINKS = [(f'DI[{i}]', f'DI{i}') for i in range(16)]
+
 
 def decode_mmcm_fractional_divider(frac, low_time, high_time, frac_wf_fall, frac_wf_rise):
     """
@@ -178,11 +185,11 @@ def process_pll_or_mmcm(top, site):
     bel = Bel(bel_type)
     bel.set_bel(bel_type)
 
-    for i in range(7):
-        site.add_sink(bel, 'DADDR[{}]'.format(i), 'DADDR{}'.format(i), bel.bel, 'DADDR{}'.format(i))
+    for sink in DADDR_SINKS:
+        site.add_sink(bel, sink[0], sink[1], bel.bel, sink[1])
 
-    for i in range(16):
-        site.add_sink(bel, 'DI[{}]'.format(i), 'DI{}'.format(i), bel.bel, 'DI{}'.format(i))
+    for sink in DI_SINKS:
+        site.add_sink(bel, sink[0], sink[1], bel.bel, sink[1])
 
     # Built-in inverters
     bel.parameters['IS_CLKINSEL_INVERTED'] =\
@@ -203,14 +210,12 @@ def process_pll_or_mmcm(top, site):
             'PWRDWN',
             'RST',
     ):
-        site_pips = make_inverter_path(wire,
-                                       bel.parameters['IS_{}_INVERTED'.format(wire)] == "1'b1")
+        site_pips = make_inverter_path(wire, bel.parameters[f'IS_{wire}_INVERTED'] == "1'b1")
         site.add_sink(bel, wire, wire, bel.bel, wire, site_pips)
 
     if is_mmcm:
         for wire in ('PSEN', 'PSINCDEC'):
-            site_pips = make_inverter_path(wire,
-                                           bel.parameters['IS_{}_INVERTED'.format(wire)] == "1'b1")
+            site_pips = make_inverter_path(wire, bel.parameters[f'IS_{wire}_INVERTED'] == "1'b1")
             site.add_sink(bel, wire, wire, bel.bel, wire, site_pips)
 
     for wire in (
@@ -229,8 +234,8 @@ def process_pll_or_mmcm(top, site):
     ):
         site.add_source(bel, wire, wire, bel.bel, wire)
 
-    for i in range(16):
-        site.add_source(bel, 'DO[{}]'.format(i), 'DO{}'.format(i), bel.bel, 'DO{}'.format(i))
+    for src in DO_SRCS:
+        site.add_source(bel, src[0], src[1], bel.bel, src[1])
 
     if is_mmcm:
         site.add_sink(bel, 'PSCLK', 'PSCLK', bel.bel, 'PSCLK')
@@ -243,24 +248,23 @@ def process_pll_or_mmcm(top, site):
             site.add_source(bel, wire, wire, bel.bel, wire)
 
     # Process clock outputs
-    clkouts = ['FBOUT'] + ['OUT{}'.format(i) for i in range(6 + int(is_mmcm))]
+    clkouts = ['FBOUT'] + [f'OUT{i}' for i in range(6 + int(is_mmcm))]
 
     for clkout in clkouts:
 
         suffix = "_F" if is_mmcm and clkout in ["FBOUT", "OUT0"] else ""
         prefix = "_FRACTIONAL" if is_mmcm and clkout in ["OUT5", "OUT6"] else ""
 
-        if site.has_feature('CLK{}_CLKOUT1_OUTPUT_ENABLE'.format(clkout)):
+        if site.has_feature(f'CLK{clkout}_CLKOUT1_OUTPUT_ENABLE'):
 
             # Get common parameters
-            high_time = site.decode_multi_bit_feature('CLK{}_CLKOUT1_HIGH_TIME'.format(clkout))
-            low_time = site.decode_multi_bit_feature('CLK{}_CLKOUT1_LOW_TIME'.format(clkout))
+            high_time = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT1_HIGH_TIME')
+            low_time = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT1_LOW_TIME')
 
-            phase = site.decode_multi_bit_feature('CLK{}_CLKOUT1_PHASE_MUX'.format(clkout))
-            delay = site.decode_multi_bit_feature('CLK{}_CLKOUT2{}_DELAY_TIME'.format(
-                clkout, prefix))
-            edge = site.decode_multi_bit_feature('CLK{}_CLKOUT2{}_EDGE'.format(clkout, prefix))
-            no_count = site.has_feature('CLK{}_CLKOUT2{}_NO_COUNT'.format(clkout, prefix))
+            phase = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT1_PHASE_MUX')
+            delay = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT2{prefix}_DELAY_TIME')
+            edge = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT2{prefix}_EDGE')
+            no_count = site.has_feature(f'CLK{clkout}_CLKOUT2{prefix}_NO_COUNT')
 
             # Add output source
             wire = 'CLK' + clkout
@@ -273,7 +277,7 @@ def process_pll_or_mmcm(top, site):
 
             # Check for fractional divider for MMCM
             is_frac = is_mmcm and clkout in ['FBOUT', 'OUT0'] and \
-                site.has_feature('CLK{}_CLKOUT2_FRAC_EN'.format(clkout))
+                site.has_feature(f'CLK{clkout}_CLKOUT2_FRAC_EN')
 
             # Calculate the divider and duty cycle for fractional divider
             if is_frac:
@@ -285,13 +289,12 @@ def process_pll_or_mmcm(top, site):
                 }[clkout]
 
                 # Get additional fractional parameters
-                frac = site.decode_multi_bit_feature('CLK{}_CLKOUT2_FRAC'.format(clkout))
-                frac_wf_rise = site.decode_multi_bit_feature(
-                    'CLK{}_CLKOUT2_FRAC_WF_R'.format(clkout))
+                frac = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT2_FRAC')
+                frac_wf_rise = site.decode_multi_bit_feature(f'CLK{clkout}_CLKOUT2_FRAC_WF_R')
                 frac_wf_fall = site.decode_multi_bit_feature(
-                    'CLK{}_CLKOUT2_FRACTIONAL_FRAC_WF_F'.format(alt_clkout))
+                    f'CLK{alt_clkout}_CLKOUT2_FRACTIONAL_FRAC_WF_F')
                 pm_fall = site.decode_multi_bit_feature(
-                    'CLK{}_CLKOUT2_FRACTIONAL_PHASE_MUX_F'.format(alt_clkout))
+                    f'CLK{alt_clkout}_CLKOUT2_FRACTIONAL_PHASE_MUX_F')
 
                 # Decode the divider
                 divider = decode_mmcm_fractional_divider(
@@ -304,11 +307,11 @@ def process_pll_or_mmcm(top, site):
 
                 if clkout == 'FBOUT':
                     vco_m = divider
-                    bel.parameters['CLKFBOUT_MULT_F'] = "{:.3f}".format(divider)
+                    bel.parameters['CLKFBOUT_MULT_F'] = f"{divider:.3f}"
                 else:
-                    bel.parameters['CLK{}_DIVIDE_F'.format(clkout)] = "{:.3f}".format(divider)
+                    bel.parameters[f'CLK{clkout}_DIVIDE_F'] = f"{divider:.3f}"
                     # Fractional divider enforces 50% duty cycle
-                    bel.parameters['CLK{}_DUTY_CYCLE'.format(clkout)] = "0.500"
+                    bel.parameters[f'CLK{clkout}_DUTY_CYCLE'] = "0.500"
 
             # Calculate the divider and duty cycle for regular (integer)
             # divider
@@ -330,15 +333,14 @@ def process_pll_or_mmcm(top, site):
                     vco_m = float(divider)
                     bel.parameters['CLKFBOUT_MULT' + suffix] = str(divider)
                 else:
-                    bel.parameters['CLK{}_DIVIDE{}'.format(clkout, suffix)] = str(divider)
-                    bel.parameters['CLK{}_DUTY_CYCLE'.format(clkout)] = "{0:.4f}".format(duty)
+                    bel.parameters[f'CLK{clkout}_DIVIDE{suffix}'] = str(divider)
+                    bel.parameters[f'CLK{clkout}_DUTY_CYCLE'] = f"{duty:.4f}"
 
             # Phase shift
             phase = float(delay) + phase / 8.0  # Delay in VCO cycles
             phase = 360.0 * phase / divider  # Phase of CLK in degrees
 
-            bel.parameters['CLK{}_PHASE'.format(clkout)] = \
-                "{0:.3f}".format(phase)
+            bel.parameters[f'CLK{clkout}_PHASE'] = f"{phase:.3f}"
 
         else:
 
@@ -363,9 +365,9 @@ def process_pll_or_mmcm(top, site):
 
             # Set default parameters for feedback clock
             if clkout != 'FBOUT':
-                bel.parameters['CLK{}_DIVIDE{}'.format(clkout, suffix)] = "1"
-                bel.parameters['CLK{}_DUTY_CYCLE'.format(clkout)] = "0.500"
-                bel.parameters['CLK{}_PHASE'.format(clkout)] = "0.000"
+                bel.parameters[f'CLK{clkout}_DIVIDE{suffix}'] = "1"
+                bel.parameters[f'CLK{clkout}_DUTY_CYCLE'] = "0.500"
+                bel.parameters[f'CLK{clkout}_PHASE'] = "0.000"
 
     # Input clock divider
     high_time = site.decode_multi_bit_feature('DIVCLK_DIVCLK_HIGH_TIME')
@@ -385,8 +387,8 @@ def process_pll_or_mmcm(top, site):
     clkin_period = (vco_m / vco_d) * (2.0 / (vco_range[0] + vco_range[1])) * 1e3
     clkin_period = min(clkin_period, max_clkin_period)
 
-    bel.parameters['CLKIN1_PERIOD'] = "{:.3f}".format(clkin_period)
-    bel.parameters['CLKIN2_PERIOD'] = "{:.3f}".format(clkin_period)
+    bel.parameters['CLKIN1_PERIOD'] = f"{clkin_period:.3f}"
+    bel.parameters['CLKIN2_PERIOD'] = f"{clkin_period:.3f}"
 
     # Startup wait
     bel.parameters['STARTUP_WAIT'] = '"TRUE"' if site.has_feature('STARTUP_WAIT') else '"FALSE"'
@@ -395,7 +397,7 @@ def process_pll_or_mmcm(top, site):
     table = site.decode_multi_bit_feature('TABLE')
     if table in BANDWIDTH_LOOKUP[bel_type]:
         bel.parameters['BANDWIDTH'] =\
-            '"{}"'.format(BANDWIDTH_LOOKUP[bel_type][table])
+            f'"{BANDWIDTH_LOOKUP[bel_type][table]}"'
 
     # MMCM compensation
     if is_mmcm:

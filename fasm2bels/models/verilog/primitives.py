@@ -48,10 +48,11 @@ import re
 
 import fasm
 from collections import defaultdict
+from itertools import count
 
 from .connection_models import ConnectionModel, Constant, Wire, Bus, NoConnect, WireAssignsBimap
-from ..utils import (make_bus, escape_verilog_name, merge_exclusive_dicts,
-                     merge_exclusive_sets, pin_to_wire_and_idx, make_site_pin_map)
+from ..utils import (make_bus, escape_verilog_name, merge_exclusive_dicts, merge_exclusive_sets,
+                     pin_to_wire_and_idx, make_site_pin_map)
 from ...make_routes import (init_defaults, make_routes, ONE_NET, ZERO_NET, prune_antennas,
                             check_for_default, check_downstream_default)
 from ...database.connection_db_utils import maybe_get_pip_wires, get_named_tile_wires, get_tile_name_type
@@ -574,6 +575,13 @@ class Site():
 
     """
 
+    # Cache site_routing tuples to avoid recreating the same objects thousands of times.
+    # Slight speedup gained, but on large designs about 800 MB of memory saved.
+    # TODO try and reduce tuple creation in models/*
+    # TODO possibly ripple the IDs to BEL.bel_pins_to_cell_pins
+    _SITE_ROUTING_IDS = defaultdict(count().__next__)  # site_routing_tuple: ID
+    _SITE_ROUTING_TUPLES = {}  # ID: site_routing_tuple
+
     __slots__ = (
         'bels',
         'sinks',
@@ -678,6 +686,13 @@ class Site():
 
         return self.site_type_override
 
+    @classmethod
+    def get_site_routing_id(cls, site_routing_tuple):
+        route_id = cls._SITE_ROUTING_IDS[site_routing_tuple]
+        if route_id not in cls._SITE_ROUTING_TUPLES:
+            cls._SITE_ROUTING_TUPLES[route_id] = site_routing_tuple
+        return route_id
+
     def link_site_routing(self, new_routing):
         """ Add a site routing path.
 
@@ -691,24 +706,27 @@ class Site():
         site_routing = self.site_routing
         routing_iter = iter(new_routing)
         src = next(routing_iter)
+        src = self.get_site_routing_id(src)
         for dest in routing_iter:
+            dest = self.get_site_routing_id(dest)
             site_routing[src].add(dest)
             src = dest
 
-    def _remove_drivers(self, key):
-        if key in self.site_routing:
-            children = self.site_routing[key]
-            del self.site_routing[key]
+    def _remove_drivers(self, route_id):
+        if route_id in self.site_routing:
+            children = self.site_routing[route_id]
+            del self.site_routing[route_id]
 
             for child in children:
                 self._remove_drivers(child)
 
     def prune_site_routing(self, key):
         """ Remove a site routing tuple from the site routing graph. """
+        route_id = Site._SITE_ROUTING_IDS[key]
         for sinks in self.site_routing.values():
-            sinks.discard(key)
+            sinks.discard(route_id)
 
-        self._remove_drivers(key)
+        self._remove_drivers(route_id)
 
     def has_feature(self, feature):
         """ Does this set have the specified feature set? """
@@ -837,9 +855,14 @@ class Site():
         else:
             self.site_type_pins[sink_site_pin] = sink_site_pin
 
-        self.link_site_routing([('site_pin', sink_site_pin),
-                                ('bel_pin', sink_site_pin, sink_site_pin, 'site_source')] +
-                               site_pips + [('bel_pin', bel_name, bel_pin, 'input')])
+        route = [('site_pin', sink_site_pin),
+                 ('bel_pin', sink_site_pin, sink_site_pin, 'site_source')]
+
+        if site_pips is not None:
+            route.extend(site_pips)
+
+        route.append(('bel_pin', bel_name, bel_pin, 'input'))
+        self.link_site_routing(route)
 
     def mask_sink(self, bel, bel_pin):
         """ Mark a BEL pin as not visible in the Verilog.
@@ -940,9 +963,13 @@ class Site():
         else:
             self.site_type_pins[source_site_pin] = source_site_pin
 
-        self.link_site_routing([('bel_pin', bel_name, bel_pin, 'output')] + site_pips +
-                               [('bel_pin', source_site_pin, source_site_pin,
-                                 'input'), ('site_pin', source_site_pin)])
+        route = [('bel_pin', bel_name, bel_pin, 'output')]
+        if site_pips is not None:
+            route.extend(site_pips)
+        route.append(('bel_pin', source_site_pin, source_site_pin, 'input'))
+        route.append(('site_pin', source_site_pin))
+
+        self.link_site_routing(route)
 
     def rename_source(self, bel, old_bel_pin, new_bel_pin):
         """ Rename a BEL source from one pin name to another.
@@ -992,8 +1019,31 @@ class Site():
         self.sources[source] = self.internal_sources[internal_source]
         self.site_type_pins[source] = source
 
-        self.link_site_routing([self.internal_source_bel_pins[internal_source]] + site_pips +
-                               [('bel_pin', source, source, 'input'), ('site_pin', source)])
+        site_routing = self.site_routing
+        get_id = self.get_site_routing_id
+        # routing_iter = iter(new_routing)
+        src = self.internal_source_bel_pins[internal_source]
+        if site_pips is not None:
+            for pip in site_pips:
+                dest = get_id(pip)
+                site_routing[src].add(dest)
+                src = dest
+        dest = get_id(('bel_pin', source, source, 'input'))
+        site_routing[src].add(dest)
+        src = dest
+        dest = get_id(('site_pin', source))
+        site_routing[src].add(dest)
+
+        # route = [self.internal_source_bel_pins[internal_source]]
+        # if site_pips is not None:
+        #     for site_pip in site_pips:
+        #         route.append(self.get_site_routing_id(site_pip))
+        # dest = ('bel_pin', source, source, 'input')
+        # route.append(self.get_site_routing_id(dest))
+        # dest = ('site_pin', source)
+        # route.append(self.get_site_routing_id(dest))
+
+        # self.link_site_routing(route)
 
     def add_output_from_output(self, source, other_source):
         """ Adds an output wire from an existing source wire.
@@ -1032,7 +1082,8 @@ class Site():
 
         assert wire_name not in self.internal_sources, wire_name
         self.internal_sources[wire_name] = (bel, cell_pin)
-        self.internal_source_bel_pins[wire_name] = ('bel_pin', bel_name, bel_pin, 'output')
+        route_id = self.get_site_routing_id(('bel_pin', bel_name, bel_pin, 'output'))
+        self.internal_source_bel_pins[wire_name] = route_id
 
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=bel_pin, cell_pin=cell_pin)
 
@@ -1059,8 +1110,15 @@ class Site():
         bel.connections[cell_pin] = source
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=bel_pin, cell_pin=cell_pin)
 
-        self.link_site_routing([self.internal_source_bel_pins[source]] + site_pips +
-                               [('bel_pin', bel_name, bel_pin, 'input')])
+        src = self.internal_source_bel_pins[source]
+        site_routing = self.site_routing
+        if site_pips is not None:
+            for site_pip in site_pips:
+                dest = self.get_site_routing_id(site_pip)
+                site_routing[src].add(dest)
+                src = dest
+        dest = self.get_site_routing_id(('bel_pin', bel_name, bel_pin, 'input'))
+        site_routing[src].add(dest)
 
     def connect_constant(self,
                          bel,
@@ -1090,11 +1148,11 @@ class Site():
         bel.connections[cell_pin] = value
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=bel_pin, cell_pin=cell_pin)
 
-        if site_pips is None:
-            site_pips = []
-
-        self.link_site_routing([('bel_pin', source_bel, source_bel_pin, 'site_source')] +
-                               site_pips + [('bel_pin', bel_name, bel_pin, 'input')])
+        route = [('bel_pin', source_bel, source_bel_pin, 'site_source')]
+        if site_pips is not None:
+            route.extend(site_pips)
+        route.append(('bel_pin', bel_name, bel_pin, 'input'))
+        self.link_site_routing(route)
 
     def add_bel(self, bel, name=None):
         """ Adds a BEL to the site.
@@ -1891,7 +1949,8 @@ class Module():
                 yield f"set pin [get_pins *{cell}/{pin}]\nset net [get_nets -of_object $pin]\n"
 
             # If the ZERO_NET or ONE_NET is not used, do not emit it.
-            fixed_route = list(net.make_fixed_route())
+            # fixed_route = list(net.make_fixed_route())
+            fixed_route = net.make_fixed_route()
             if net_wire_pkey in [ZERO_NET, ONE_NET]:
                 maybe_empty_const_route = ''.join(
                     r.replace(' ', '').replace('{}', '') for r in fixed_route)
