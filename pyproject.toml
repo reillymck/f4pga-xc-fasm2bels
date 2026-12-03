@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fasm2bels"
+version = "0.0.1"
+description = "fasm2bels libraries with modifications for BYU's BFASST"
+authors = [
+    { name = "F4PGA Authors", email = "f4pga-wg@lists.chipsalliance.org" },
+    { name = "BYU Configurable Computing Lab", email="jgoeders@byu.edu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "simplejson",
+    "pycapnp",
+    "intervaltree",
+    "parameterized",
+    "progressbar2",
+    "lxml",
+    "prjxray",
+    "fasm",
+    "rr-graph",
+    "python-dotenv",
+    "python-fpga-interchange",  # See TODO in Makefile
+    "python-sat==1.9.dev7",     # Req for python-fpga-interchange
+    "pyyaml",
+    "resource>=0.2.1 ; sys_platform == 'linux'",
+    "isort>=9.0.2",
+    "black>=26.10.1",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+]
+readme = "README.md"
+urls.Homepage = "https://github.com/chipsalliance/f4pga-xc-fasm2bels"
+
+[tool.setuptools.packages]
+find = {}
+
+[tool.uv.sources]
+prjxray = { path = "third_party/prjxray", editable = true }
+fasm = { path = "third_party/prjxray/third_party/fasm", editable = true }
+python-fpga-interchange = { git = "https://github.com/reillymck/python-fpga-interchange.git", branch = "pycapnp_bump" }
+rr-graph = { git = "https://github.com/chipsalliance/f4pga-rr-graph.git" }
+
+[tool.isort]
+sections = ["FUTURE", "STDLIB", "THIRDPARTY", "FIRSTPARTY", "LOCALFOLDER"]
+profile = "black"
+line_length = 100
+
+[tool.black]
+line-length = 100
+exclude = 'third_party/*'

@@ -20,7 +20,7 @@
 import json
 import os
 
-from .verilog.primitives import Site, Bel
+from .verilog.primitives import Bel, Site
 
 # =============================================================================
 

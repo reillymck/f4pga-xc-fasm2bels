@@ -17,8 +17,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog.primitives import Bel, Site
 import math
+
+from .verilog.primitives import Bel, Site
 
 
 def make_hex_verilog_value(width, value):
@@ -26,7 +27,7 @@ def make_hex_verilog_value(width, value):
 
 
 def get_clb_site(db, grid, tile, site):
-    """ Return the prjxray.tile.Site object for the given CLB site. """
+    """Return the prjxray.tile.Site object for the given CLB site."""
     gridinfo = grid.gridinfo_at_tilename(tile)
     tile_type = db.get_tile_type(gridinfo.tile_type)
 
@@ -36,80 +37,78 @@ def get_clb_site(db, grid, tile, site):
 
 
 def get_lut_init(site, lut):
-    """ Return the INIT value for the specified LUT. """
-    init = site.decode_multi_bit_feature(f'{lut}LUT.INIT')
+    """Return the INIT value for the specified LUT."""
+    init = site.decode_multi_bit_feature(f"{lut}LUT.INIT")
     return f"64'b{init:064b}"
 
 
 def get_lut_hex_init(site, lut):
-    """ Return the INIT value for the specified LUT. """
-    init = site.decode_multi_bit_feature(f'{lut}LUT.INIT')
+    """Return the INIT value for the specified LUT."""
+    init = site.decode_multi_bit_feature(f"{lut}LUT.INIT")
     return f"64'h{init:016x}"
 
 
 def get_shifted_lut_init(site, lut, shift=0):
-    """ Return the shifted INIT value as integer. The init input is a string."""
-    int_init = site.decode_multi_bit_feature(f'{lut}LUT.INIT')
+    """Return the shifted INIT value as integer. The init input is a string."""
+    int_init = site.decode_multi_bit_feature(f"{lut}LUT.INIT")
     return int_init << shift
 
 
 def create_lut(site, lut):
-    """ Create the BEL for the specified LUT. """
-    bel = Bel('LUT6_2', lut + 'LUT', priority=3)
-    bel_name = lut + '6LUT'
+    """Create the BEL for the specified LUT."""
+    bel = Bel("LUT6_2", lut + "LUT", priority=3)
+    bel_name = lut + "6LUT"
     bel.set_bel(bel_name)
 
     for idx in range(6):
-        site.add_sink(bel=bel,
-                      cell_pin=f'I{idx}',
-                      sink_site_pin=f'{lut}{idx + 1}',
-                      bel_name=bel_name,
-                      bel_pin=f'A{idx + 1}')
+        site.add_sink(
+            bel=bel,
+            cell_pin=f"I{idx}",
+            sink_site_pin=f"{lut}{idx + 1}",
+            bel_name=bel_name,
+            bel_pin=f"A{idx + 1}",
+        )
 
-    site.add_internal_source(bel=bel,
-                             cell_pin='O6',
-                             wire_name=lut + 'O6',
-                             bel_name=bel_name,
-                             bel_pin='O6')
-    site.add_internal_source(bel=bel,
-                             cell_pin='O5',
-                             wire_name=lut + 'O5',
-                             bel_name=lut + '5LUT',
-                             bel_pin='O5')
+    site.add_internal_source(
+        bel=bel, cell_pin="O6", wire_name=lut + "O6", bel_name=bel_name, bel_pin="O6"
+    )
+    site.add_internal_source(
+        bel=bel, cell_pin="O5", wire_name=lut + "O5", bel_name=lut + "5LUT", bel_pin="O5"
+    )
 
-    bel.parameters['INIT'] = get_lut_hex_init(site, lut)
+    bel.parameters["INIT"] = get_lut_hex_init(site, lut)
     site.add_bel(bel)
 
-    bel_lut6 = Bel('LUT6', 'LUT6')
+    bel_lut6 = Bel("LUT6", "LUT6")
     bel_lut6.set_bel(bel_name)
-    bel_lut6.parameters['INIT'] = get_lut_hex_init(site, lut)
+    bel_lut6.parameters["INIT"] = get_lut_hex_init(site, lut)
 
     for idx in range(6):
-        bel_lut6.map_bel_pin_to_cell_pin(bel_name=bel_name,
-                                         bel_pin=f'A{idx + 1}',
-                                         cell_pin=f'I{idx}')
+        bel_lut6.map_bel_pin_to_cell_pin(
+            bel_name=bel_name, bel_pin=f"A{idx + 1}", cell_pin=f"I{idx}"
+        )
 
-    bel_lut6.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='O6', cell_pin='O')
+    bel_lut6.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O6", cell_pin="O")
 
     bel.add_physical_bel(bel_lut6)
-    bel.physical_net_names[bel_name, 'O6'] = 'O6'
+    bel.physical_net_names[bel_name, "O6"] = "O6"
 
-    bel_lut5 = Bel('LUT5', 'LUT5')
-    bel_name = lut + '5LUT'
+    bel_lut5 = Bel("LUT5", "LUT5")
+    bel_name = lut + "5LUT"
     bel_lut5.set_bel(bel_name)
 
-    init = site.decode_multi_bit_feature(f'{lut}LUT.INIT')
-    bel_lut5.parameters['INIT'] = f"32'h{init & 0xFFFFFFFF:08x}"
+    init = site.decode_multi_bit_feature(f"{lut}LUT.INIT")
+    bel_lut5.parameters["INIT"] = f"32'h{init & 0xFFFFFFFF:08x}"
 
     for idx in range(5):
-        bel_lut5.map_bel_pin_to_cell_pin(bel_name=bel_name,
-                                         bel_pin=f'A{idx + 1}',
-                                         cell_pin=f'I{idx}')
+        bel_lut5.map_bel_pin_to_cell_pin(
+            bel_name=bel_name, bel_pin=f"A{idx + 1}", cell_pin=f"I{idx}"
+        )
 
-    bel_lut5.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='O5', cell_pin='O')
+    bel_lut5.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O5", cell_pin="O")
 
     bel.add_physical_bel(bel_lut5)
-    bel.physical_net_names[bel_name, 'O5'] = 'O5'
+    bel.physical_net_names[bel_name, "O5"] = "O5"
 
 
 def get_srl32_init(site, srl):
@@ -123,50 +122,52 @@ def get_srl32_init(site, srl):
 
 
 def create_srl32(site, srl, up_chain):
-    bel = Bel('SRLC32E', srl + 'SRL', priority=2)
-    bel_name = srl + '6LUT'
+    bel = Bel("SRLC32E", srl + "SRL", priority=2)
+    bel_name = srl + "6LUT"
     bel.set_bel(bel_name)
 
-    site.add_sink(bel=bel, cell_pin='CLK', sink_site_pin='CLK', bel_name=bel_name, bel_pin='CLK')
+    site.add_sink(bel=bel, cell_pin="CLK", sink_site_pin="CLK", bel_name=bel_name, bel_pin="CLK")
 
     if up_chain:
         srl_plus_1 = chr(ord(srl) + 1)
-        site.connect_internal(bel=bel,
-                              cell_pin='D',
-                              source=f'{srl_plus_1}MC31',
-                              bel_name=bel_name,
-                              bel_pin='DI1',
-                              site_pips=[('site_pip', f'{srl}DI1MUX', f'{srl_plus_1}MC31')])
+        site.connect_internal(
+            bel=bel,
+            cell_pin="D",
+            source=f"{srl_plus_1}MC31",
+            bel_name=bel_name,
+            bel_pin="DI1",
+            site_pips=[("site_pip", f"{srl}DI1MUX", f"{srl_plus_1}MC31")],
+        )
     else:
-        if srl in 'ABC':
-            assert site.has_feature(f'{srl}LUT.DI1MUX.{srl}I')
-            site_pips = [('site_pip', f'{srl}DI1MUX', f'{srl}I')]
+        if srl in "ABC":
+            assert site.has_feature(f"{srl}LUT.DI1MUX.{srl}I")
+            site_pips = [("site_pip", f"{srl}DI1MUX", f"{srl}I")]
         else:
             site_pips = []
 
         site.add_sink(
             bel=bel,
-            cell_pin='D',
-            sink_site_pin=f'{srl}I',
+            cell_pin="D",
+            sink_site_pin=f"{srl}I",
             bel_name=bel_name,
-            bel_pin='DI1',
+            bel_pin="DI1",
             site_pips=site_pips,
         )
 
     for idx in range(5):
-        site.add_sink(bel=bel,
-                      cell_pin=f'A[{idx}]',
-                      sink_site_pin=f'{srl}{idx + 2}',
-                      bel_name=bel_name,
-                      bel_pin=f'A{idx + 2}')
+        site.add_sink(
+            bel=bel,
+            cell_pin=f"A[{idx}]",
+            sink_site_pin=f"{srl}{idx + 2}",
+            bel_name=bel_name,
+            bel_pin=f"A{idx + 2}",
+        )
 
-    site.add_sink(bel=bel, cell_pin='A1', sink_site_pin=f'{srl}1', bel_name=bel_name, bel_pin='A1')
+    site.add_sink(bel=bel, cell_pin="A1", sink_site_pin=f"{srl}1", bel_name=bel_name, bel_pin="A1")
 
-    site.add_internal_source(bel=bel,
-                             cell_pin='Q',
-                             wire_name=srl + 'O6',
-                             bel_name=bel_name,
-                             bel_pin='O6')
+    site.add_internal_source(
+        bel=bel, cell_pin="Q", wire_name=srl + "O6", bel_name=bel_name, bel_pin="O6"
+    )
 
     return bel
 
@@ -183,8 +184,9 @@ def get_srl16_init(site, srl):
     assert bits[1::2] == bits[::2]
 
     srl_init = bits[::2]
-    return make_hex_verilog_value(16, int(srl_init[:16],
-                                          2)), make_hex_verilog_value(16, int(srl_init[16:], 2))
+    return make_hex_verilog_value(16, int(srl_init[:16], 2)), make_hex_verilog_value(
+        16, int(srl_init[16:], 2)
+    )
 
 
 def create_srl16(site, srl, srl_type, part, up_chain):
@@ -193,141 +195,138 @@ def create_srl16(site, srl, srl_type, part, up_chain):
     depending on the part parameter.
     """
 
-    assert part == '5' or part == '6'
+    assert part == "5" or part == "6"
 
-    bel = Bel(srl_type, srl + part + 'SRL', priority=2)
-    bel_name = srl + part + 'LUT'
+    bel = Bel(srl_type, srl + part + "SRL", priority=2)
+    bel_name = srl + part + "LUT"
     bel.set_bel(bel_name)
 
-    site.add_sink(bel, 'CLK', 'CLK', bel_name=bel_name, bel_pin='CLK')
+    site.add_sink(bel, "CLK", "CLK", bel_name=bel_name, bel_pin="CLK")
 
-    if part == '5':
+    if part == "5":
         if up_chain:
             srl_plus_1 = chr(ord(srl) + 1)
-            site.connect_internal(bel,
-                                  'D',
-                                  f'{srl_plus_1}MC31',
-                                  bel_name=bel_name,
-                                  bel_pin='DI1',
-                                  site_pips=[('site_pip', f'{srl}DI1MUX', f'{srl_plus_1}MC31')])
+            site.connect_internal(
+                bel,
+                "D",
+                f"{srl_plus_1}MC31",
+                bel_name=bel_name,
+                bel_pin="DI1",
+                site_pips=[("site_pip", f"{srl}DI1MUX", f"{srl_plus_1}MC31")],
+            )
         else:
-            if srl in 'ABC':
-                assert site.has_feature(f'{srl}LUT.DI1MUX.{srl}I')
-                site_pips = [('site_pip', f'{srl}DI1MUX', f'{srl}I')]
+            if srl in "ABC":
+                assert site.has_feature(f"{srl}LUT.DI1MUX.{srl}I")
+                site_pips = [("site_pip", f"{srl}DI1MUX", f"{srl}I")]
             else:
                 site_pips = []
 
-            site.add_sink(bel,
-                          'D',
-                          f'{srl}I',
-                          bel_name=bel_name,
-                          bel_pin='DI1',
-                          site_pips=site_pips)
+            site.add_sink(
+                bel, "D", f"{srl}I", bel_name=bel_name, bel_pin="DI1", site_pips=site_pips
+            )
 
-        bel_pin = 'O5'
+        bel_pin = "O5"
     else:
-        assert part == '6'
+        assert part == "6"
         assert not up_chain
-        site.add_sink(bel, 'D', f'{srl}X', bel_name=bel_name, bel_pin='DI2')
-        bel_pin = 'O6'
+        site.add_sink(bel, "D", f"{srl}X", bel_name=bel_name, bel_pin="DI2")
+        bel_pin = "O6"
 
     for idx in range(4):
-        site.add_sink(bel, f'A{idx}', f'{srl}{idx + 2}', bel_name=bel_name, bel_pin=f'A{idx + 2}')
+        site.add_sink(bel, f"A{idx}", f"{srl}{idx + 2}", bel_name=bel_name, bel_pin=f"A{idx + 2}")
 
-    site.add_sink(bel=bel,
-                  cell_pin='dummyA1',
-                  sink_site_pin=f'{srl}1',
-                  bel_name=bel_name,
-                  bel_pin='A1')
-    site.add_sink(bel=bel, cell_pin='A6', sink_site_pin=f'{srl}6', bel_name=bel_name, bel_pin='A6')
+    site.add_sink(
+        bel=bel, cell_pin="dummyA1", sink_site_pin=f"{srl}1", bel_name=bel_name, bel_pin="A1"
+    )
+    site.add_sink(bel=bel, cell_pin="A6", sink_site_pin=f"{srl}6", bel_name=bel_name, bel_pin="A6")
 
-    site.add_internal_source(bel, 'Q', srl + 'O' + part, bel_name=bel_name, bel_pin=bel_pin)
+    site.add_internal_source(bel, "Q", srl + "O" + part, bel_name=bel_name, bel_pin=bel_pin)
 
     return bel
 
 
 def decode_dram(site):
-    """ Decode the modes of each LUT in the slice based on set features.
+    """Decode the modes of each LUT in the slice based on set features.
 
     Returns dictionary of lut position (e.g. 'A') to lut mode.
     """
     lut_ram = {}
     lut_small = {}
-    for lut in 'ABCD':
-        lut_ram[lut] = site.has_feature(f'{lut}LUT.RAM')
-        lut_small[lut] = site.has_feature(f'{lut}LUT.SMALL')
+    for lut in "ABCD":
+        lut_ram[lut] = site.has_feature(f"{lut}LUT.RAM")
+        lut_small[lut] = site.has_feature(f"{lut}LUT.SMALL")
 
     di = {}
-    for lut in 'ABC':
-        di[lut] = site.has_feature(f'{lut}LUT.DI1MUX.{lut}I')
+    for lut in "ABC":
+        di[lut] = site.has_feature(f"{lut}LUT.DI1MUX.{lut}I")
 
     lut_modes = {}
-    if site.has_feature('WA8USED'):
-        assert site.has_feature('WA7USED')
-        assert lut_ram['A']
-        assert lut_ram['B']
-        assert lut_ram['C']
-        assert lut_ram['D']
+    if site.has_feature("WA8USED"):
+        assert site.has_feature("WA7USED")
+        assert lut_ram["A"]
+        assert lut_ram["B"]
+        assert lut_ram["C"]
+        assert lut_ram["D"]
 
-        lut_modes['A'] = 'RAM256X1S'
-        lut_modes['B'] = 'RAM256X1S'
-        lut_modes['C'] = 'RAM256X1S'
-        lut_modes['D'] = 'RAM256X1S'
+        lut_modes["A"] = "RAM256X1S"
+        lut_modes["B"] = "RAM256X1S"
+        lut_modes["C"] = "RAM256X1S"
+        lut_modes["D"] = "RAM256X1S"
         return lut_modes
 
-    if site.has_feature('WA7USED'):
-        if not lut_ram['A']:
-            assert not lut_ram['B']
-            assert lut_ram['C']
-            assert lut_ram['D']
-            lut_modes['A'] = 'LUT'
-            lut_modes['B'] = 'LUT'
-            lut_modes['C'] = 'RAM128X1S'
-            lut_modes['D'] = 'RAM128X1S'
+    if site.has_feature("WA7USED"):
+        if not lut_ram["A"]:
+            assert not lut_ram["B"]
+            assert lut_ram["C"]
+            assert lut_ram["D"]
+            lut_modes["A"] = "LUT"
+            lut_modes["B"] = "LUT"
+            lut_modes["C"] = "RAM128X1S"
+            lut_modes["D"] = "RAM128X1S"
 
             return lut_modes
 
-        assert lut_ram['B']
+        assert lut_ram["B"]
 
-        if di['B']:
-            lut_modes['A'] = 'RAM128X1S'
-            lut_modes['B'] = 'RAM128X1S'
-            lut_modes['C'] = 'RAM128X1S'
-            lut_modes['D'] = 'RAM128X1S'
+        if di["B"]:
+            lut_modes["A"] = "RAM128X1S"
+            lut_modes["B"] = "RAM128X1S"
+            lut_modes["C"] = "RAM128X1S"
+            lut_modes["D"] = "RAM128X1S"
         else:
-            assert lut_ram['B']
-            assert lut_ram['C']
-            assert lut_ram['D']
+            assert lut_ram["B"]
+            assert lut_ram["C"]
+            assert lut_ram["D"]
 
-            lut_modes['A'] = 'RAM128X1D'
-            lut_modes['B'] = 'RAM128X1D'
-            lut_modes['C'] = 'RAM128X1D'
-            lut_modes['D'] = 'RAM128X1D'
+            lut_modes["A"] = "RAM128X1D"
+            lut_modes["B"] = "RAM128X1D"
+            lut_modes["C"] = "RAM128X1D"
+            lut_modes["D"] = "RAM128X1D"
 
         return lut_modes
 
-    all_ram = all(lut_ram[lut] for lut in 'ABCD')
-    all_small = all(lut_small[lut] for lut in 'ABCD')
+    all_ram = all(lut_ram[lut] for lut in "ABCD")
+    all_small = all(lut_small[lut] for lut in "ABCD")
 
     if all_ram and not all_small:
-        return {'D': 'RAM64M'}
+        return {"D": "RAM64M"}
     elif all_ram and all_small:
-        return {'D': 'RAM32M'}
+        return {"D": "RAM32M"}
 
     # Remaining modes:
     # RAM32X1S, RAM32X1D, RAM64X1S, RAM64X1D
-    remaining = set('ABCD')
+    remaining = set("ABCD")
 
-    for lut in 'AC':
+    for lut in "AC":
         if lut_ram[lut] and di[lut]:
             remaining.remove(lut)
 
             if lut_small[lut]:
-                lut_modes[lut] = 'RAM32X1S'
+                lut_modes[lut] = "RAM32X1S"
             else:
-                lut_modes[lut] = 'RAM64X1S'
+                lut_modes[lut] = "RAM64X1S"
 
-    for lut in 'BD':
+    for lut in "BD":
         if not lut_ram[lut]:
             continue
 
@@ -337,37 +336,37 @@ def decode_dram(site):
                 remaining.remove(lut)
                 remaining.remove(minus_one)
                 if lut_small[lut]:
-                    lut_modes[lut] = 'RAM32X1D'
-                    lut_modes[minus_one] = 'RAM32X1D'
+                    lut_modes[lut] = "RAM32X1D"
+                    lut_modes[minus_one] = "RAM32X1D"
                 else:
-                    lut_modes[lut] = 'RAM64X1D'
-                    lut_modes[minus_one] = 'RAM64X1D'
+                    lut_modes[lut] = "RAM64X1D"
+                    lut_modes[minus_one] = "RAM64X1D"
 
         if lut in remaining:
             remaining.remove(lut)
             if lut_small[lut]:
-                lut_modes[lut] = 'RAM32X1S'
+                lut_modes[lut] = "RAM32X1S"
             else:
-                lut_modes[lut] = 'RAM64X1S'
+                lut_modes[lut] = "RAM64X1S"
 
     for lut in remaining:
-        lut_modes[lut] = 'LUT'
+        lut_modes[lut] = "LUT"
 
     return lut_modes
 
 
 _ff_bel_ret = {
-    (False, False, False): ('FDPE', 'C', 'CE', 'PRE'),
-    (True, False, False): ('FDSE', 'C', 'CE', 'S'),
-    (True, False, True): ('FDRE', 'C', 'CE', 'R'),
-    (False, False, True): ('FDCE', 'C', 'CE', 'CLR'),
-    (False, True, True): ('LDCE', 'G', 'GE', 'CLR'),
-    (False, True, False): ('LDPE', 'G', 'GE', 'PRE'),
+    (False, False, False): ("FDPE", "C", "CE", "PRE"),
+    (True, False, False): ("FDSE", "C", "CE", "S"),
+    (True, False, True): ("FDRE", "C", "CE", "R"),
+    (False, False, True): ("FDCE", "C", "CE", "CLR"),
+    (False, True, True): ("LDCE", "G", "GE", "CLR"),
+    (False, True, False): ("LDPE", "G", "GE", "PRE"),
 }
 
 
 def ff_bel(site, lut, ff5):
-    """ Returns FF information for given FF.
+    """Returns FF information for given FF.
 
     site (Site): Site object
     lut (str): FF in question (e.g. 'A')
@@ -377,11 +376,11 @@ def ff_bel(site, lut, ff5):
         init parameter).
 
     """
-    ffsync = site.has_feature('FFSYNC')
-    latch = site.has_feature('LATCH') and not ff5
-    suffix = '5' if ff5 else ''
-    zrst = site.has_feature(f'{lut}{suffix}FF.ZRST')
-    zini = site.has_feature(f'{lut}{suffix}FF.ZINI')
+    ffsync = site.has_feature("FFSYNC")
+    latch = site.has_feature("LATCH") and not ff5
+    suffix = "5" if ff5 else ""
+    zrst = site.has_feature(f"{lut}{suffix}FF.ZRST")
+    zini = site.has_feature(f"{lut}{suffix}FF.ZINI")
     init = int(not zini)
 
     if latch:
@@ -391,7 +390,7 @@ def ff_bel(site, lut, ff5):
 
 
 def cleanup_carry4(top, site):
-    """ Performs post-routing cleanups of CARRY4 bel required for SLICE.
+    """Performs post-routing cleanups of CARRY4 bel required for SLICE.
 
     Cleanups:
      - Detect if CARRY4 is required.  If not, remove from site.
@@ -399,28 +398,28 @@ def cleanup_carry4(top, site):
        CO[3] are not used, disconnect S[3] and DI[2]).
     """
 
-    carry4 = site.bel_map.get('CARRY4')
+    carry4 = site.bel_map.get("CARRY4")
     if carry4 is not None:
 
         # Simplest check is if the CARRY4 has output in used by either the OUTMUX
         # or the FFMUX, if any of these muxes are enable, CARRY4 must remain.
         co_in_use = [False for _ in range(4)]
         o_in_use = [False for _ in range(4)]
-        for idx, lut in enumerate('ABCD'):
-            if site.has_feature(f'{lut}FFMUX.XOR'):
+        for idx, lut in enumerate("ABCD"):
+            if site.has_feature(f"{lut}FFMUX.XOR"):
                 o_in_use[idx] = True
 
-            if site.has_feature(f'{lut}FFMUX.CY'):
+            if site.has_feature(f"{lut}FFMUX.CY"):
                 co_in_use[idx] = True
 
-            if site.has_feature(f'{lut}OUTMUX.XOR'):
+            if site.has_feature(f"{lut}OUTMUX.XOR"):
                 o_in_use[idx] = True
 
-            if site.has_feature(f'{lut}OUTMUX.CY'):
+            if site.has_feature(f"{lut}OUTMUX.CY"):
                 co_in_use[idx] = True
 
         # No outputs in the SLICE use CARRY4, check if the COUT line is in use.
-        for sink in top.find_sinks_from_source(site, 'COUT'):
+        for sink in top.find_sinks_from_source(site, "COUT"):
             co_in_use[idx] = True
             break
 
@@ -465,35 +464,35 @@ def cleanup_srl(top, site):
     # Remove unused SRL16
     for i, row in enumerate("ABCD"):
 
-        srl6 = site.bel_map.get(f'{row}6SRL')
-        srl5 = site.bel_map.get(f'{row}5SRL')
+        srl6 = site.bel_map.get(f"{row}6SRL")
+        srl5 = site.bel_map.get(f"{row}5SRL")
 
         if srl6 is not None or srl5 is not None:
             # Mask A1 and A6 BEL pin and attached site pin.
             if srl6 is not None:
-                site.mask_sink(srl6, 'dummyA1')
-                site.mask_sink(srl6, 'A6')
+                site.mask_sink(srl6, "dummyA1")
+                site.mask_sink(srl6, "A6")
 
                 if srl5 is not None:
-                    del srl5.connections['dummyA1']
-                    del srl5.connections['A6']
+                    del srl5.connections["dummyA1"]
+                    del srl5.connections["A6"]
             else:
-                site.mask_sink(srl5, 'dummyA1')
-                site.mask_sink(srl5, 'A6')
+                site.mask_sink(srl5, "dummyA1")
+                site.mask_sink(srl5, "A6")
 
             # Remove BEL pin mappings.
             if srl6 is not None:
-                srl6.unmap_bel_pin(srl6.bel, 'A1')
-                srl6.unmap_bel_pin(srl6.bel, 'A6')
+                srl6.unmap_bel_pin(srl6.bel, "A1")
+                srl6.unmap_bel_pin(srl6.bel, "A6")
 
             if srl5 is not None:
-                srl5.unmap_bel_pin(srl5.bel, 'A1')
-                srl5.unmap_bel_pin(srl5.bel, 'A6')
+                srl5.unmap_bel_pin(srl5.bel, "A1")
+                srl5.unmap_bel_pin(srl5.bel, "A6")
 
-        srl = site.bel_map.get(f'{row}6SRL_32')
+        srl = site.bel_map.get(f"{row}6SRL_32")
         if srl is not None:
-            site.mask_sink(srl, 'A1')
-            srl.unmap_bel_pin(srl.bel, 'A1')
+            site.mask_sink(srl, "A1")
+            srl.unmap_bel_pin(srl.bel, "A1")
 
 
 def cleanup_dram(top, site):
@@ -504,100 +503,100 @@ def cleanup_dram(top, site):
     """
     lut_modes = decode_dram(site)
 
-    if 'RAM32X1D' in lut_modes.values():
-        for lut in 'BD':
-            if lut_modes[lut] == 'RAM32X1D':
+    if "RAM32X1D" in lut_modes.values():
+        for lut in "BD":
+            if lut_modes[lut] == "RAM32X1D":
                 minus_one = chr(ord(lut) - 1)
 
-                ram32_0 = site.bel_map.get(f'RAM32X1D_{lut}_0')
-                ram32_1 = site.bel_map.get(f'RAM32X1D_{lut}_1')
+                ram32_0 = site.bel_map.get(f"RAM32X1D_{lut}_0")
+                ram32_1 = site.bel_map.get(f"RAM32X1D_{lut}_1")
 
                 if ram32_0 is not None or ram32_1 is not None:
                     if ram32_0 is not None:
-                        site.mask_sink(ram32_0, 'A5')
-                        site.mask_sink(ram32_0, 'DPRA5')
+                        site.mask_sink(ram32_0, "A5")
+                        site.mask_sink(ram32_0, "DPRA5")
 
                         if ram32_1 is not None:
-                            del ram32_1.connections['A5']
-                            del ram32_1.connections['DPRA5']
+                            del ram32_1.connections["A5"]
+                            del ram32_1.connections["DPRA5"]
                     else:
-                        site.mask_sink(ram32_1, 'A5')
-                        site.mask_sink(ram32_1, 'DPRA5')
+                        site.mask_sink(ram32_1, "A5")
+                        site.mask_sink(ram32_1, "DPRA5")
 
-                    for bel, sub_bel in zip((ram32_0, ram32_1), ('6', '5')):
+                    for bel, sub_bel in zip((ram32_0, ram32_1), ("6", "5")):
                         if bel is None:
                             continue
 
-                        bel.unmap_bel_pin(f'{lut}{sub_bel}LUT', 'A6')
-                        bel.unmap_bel_pin(f'{minus_one}{sub_bel}LUT', 'A6')
+                        bel.unmap_bel_pin(f"{lut}{sub_bel}LUT", "A6")
+                        bel.unmap_bel_pin(f"{minus_one}{sub_bel}LUT", "A6")
 
-                for idx, sub_bel in zip(range(2), ['6', '5']):
-                    name = f'RAM32X1D_{lut}_{idx}'
+                for idx, sub_bel in zip(range(2), ["6", "5"]):
+                    name = f"RAM32X1D_{lut}_{idx}"
                     ram32 = site.bel_map.get(name)
                     assert ram32 is not None, name
                     site.mask_sink(ram32, "D0")
 
-                    bel_name = f'{minus_one}{sub_bel}LUT'
+                    bel_name = f"{minus_one}{sub_bel}LUT"
 
-                    if sub_bel == '6':
-                        bel_pin = 'DI2'
+                    if sub_bel == "6":
+                        bel_pin = "DI2"
                     else:
-                        bel_pin = 'DI1'
+                        bel_pin = "DI1"
 
                     ram32.remap_bel_pin_to_cell_pin(bel_name, bel_pin, "D")
 
-    if 'RAM128X1D' in lut_modes.values():
-        ram128 = site.bel_map.get('RAM128X1D')
+    if "RAM128X1D" in lut_modes.values():
+        ram128 = site.bel_map.get("RAM128X1D")
         for idx in range(6):
-            site.mask_sink(ram128, f'ADDR_C[{idx}]')
-            ram128.remap_bel_pin_to_cell_pin('C6LUT', f'A{idx + 1}', f'A[{idx}]')
+            site.mask_sink(ram128, f"ADDR_C[{idx}]")
+            ram128.remap_bel_pin_to_cell_pin("C6LUT", f"A{idx + 1}", f"A[{idx}]")
 
-            site.mask_sink(ram128, f'DATA_A[{idx}]')
-            ram128.remap_bel_pin_to_cell_pin('A6LUT', f'A{idx + 1}', f'DPRA[{idx}]')
+            site.mask_sink(ram128, f"DATA_A[{idx}]")
+            ram128.remap_bel_pin_to_cell_pin("A6LUT", f"A{idx + 1}", f"DPRA[{idx}]")
 
-    if 'RAM128X1S' in lut_modes.values():
-        if lut_modes['D'] == 'RAM128X1S' and lut_modes['C'] == 'RAM128X1S':
-            ram128 = site.bel_map.get('RAM128X1S_CD')
+    if "RAM128X1S" in lut_modes.values():
+        if lut_modes["D"] == "RAM128X1S" and lut_modes["C"] == "RAM128X1S":
+            ram128 = site.bel_map.get("RAM128X1S_CD")
             for idx in range(6):
-                site.mask_sink(ram128, f'ADDR_C{idx}')
-                ram128.remap_bel_pin_to_cell_pin('C6LUT', f'A{idx + 1}', f'A{idx}')
+                site.mask_sink(ram128, f"ADDR_C{idx}")
+                ram128.remap_bel_pin_to_cell_pin("C6LUT", f"A{idx + 1}", f"A{idx}")
 
-        if 'B' in lut_modes.keys():
-            if lut_modes['B'] == 'RAM128X1S' and lut_modes['A'] == 'RAM128X1S':
-                ram128 = site.bel_map.get('RAM128X1S_AB')
+        if "B" in lut_modes.keys():
+            if lut_modes["B"] == "RAM128X1S" and lut_modes["A"] == "RAM128X1S":
+                ram128 = site.bel_map.get("RAM128X1S_AB")
                 for idx in range(6):
-                    site.mask_sink(ram128, f'ADDR_A{idx}')
-                    ram128.remap_bel_pin_to_cell_pin('A6LUT', f'A{idx + 1}', f'A{idx}')
+                    site.mask_sink(ram128, f"ADDR_A{idx}")
+                    ram128.remap_bel_pin_to_cell_pin("A6LUT", f"A{idx + 1}", f"A{idx}")
 
-    if 'RAM256X1S' in lut_modes.values():
-        ram256 = site.bel_map.get('RAM256X1S')
+    if "RAM256X1S" in lut_modes.values():
+        ram256 = site.bel_map.get("RAM256X1S")
 
-        site.mask_sink(ram256, 'AX')
-        ram256.remap_bel_pin_to_cell_pin('F7AMUX', 'S0', 'A[6]')
+        site.mask_sink(ram256, "AX")
+        ram256.remap_bel_pin_to_cell_pin("F7AMUX", "S0", "A[6]")
 
         for idx in range(6):
-            site.mask_sink(ram256, f'ADDR_C[{idx}]')
-            ram256.remap_bel_pin_to_cell_pin('C6LUT', f'A{idx + 1}', f'A[{idx}]')
+            site.mask_sink(ram256, f"ADDR_C[{idx}]")
+            ram256.remap_bel_pin_to_cell_pin("C6LUT", f"A{idx + 1}", f"A[{idx}]")
 
-            site.mask_sink(ram256, f'ADDR_B[{idx}]')
-            ram256.remap_bel_pin_to_cell_pin('B6LUT', f'A{idx + 1}', f'A[{idx}]')
+            site.mask_sink(ram256, f"ADDR_B[{idx}]")
+            ram256.remap_bel_pin_to_cell_pin("B6LUT", f"A{idx + 1}", f"A[{idx}]")
 
-            site.mask_sink(ram256, f'ADDR_A[{idx}]')
-            ram256.remap_bel_pin_to_cell_pin('A6LUT', f'A{idx + 1}', f'A[{idx}]')
+            site.mask_sink(ram256, f"ADDR_A[{idx}]")
+            ram256.remap_bel_pin_to_cell_pin("A6LUT", f"A{idx + 1}", f"A[{idx}]")
 
-    if 'RAM32M' in lut_modes['D']:
-        ram32m = site.bel_map.get('RAM32M')
+    if "RAM32M" in lut_modes["D"]:
+        ram32m = site.bel_map.get("RAM32M")
         assert ram32m is not None
 
-        for lut in 'ABCD':
-            site.mask_sink(ram32m, f'ADDR{lut}[5]')
-            ram32m.unmap_bel_pin(f'{lut}6LUT', 'A6')
+        for lut in "ABCD":
+            site.mask_sink(ram32m, f"ADDR{lut}[5]")
+            ram32m.unmap_bel_pin(f"{lut}6LUT", "A6")
 
 
 def cleanup_o6(top, site):
     to_check = []
-    for lut in 'ABCD':
-        if site.has_feature(f'{lut}OUTMUX.O6'):
+    for lut in "ABCD":
+        if site.has_feature(f"{lut}OUTMUX.O6"):
             continue
 
         if top.find_sinks_from_source(site, lut):
@@ -610,10 +609,10 @@ def cleanup_o6(top, site):
 
     lut_modes = decode_dram(site)
     for lut in to_check:
-        if lut not in lut_modes or lut_modes[lut] != 'LUT':
+        if lut not in lut_modes or lut_modes[lut] != "LUT":
             continue
 
-        key = ('site_pip', f'{lut}USED', '0')
+        key = ("site_pip", f"{lut}USED", "0")
         site.prune_site_routing(key)
 
 
@@ -633,7 +632,7 @@ def cleanup_slice(top, site):
 
 
 def munge_ram32m_init(init):
-    """ RAM32M INIT is interleaved, while the underlying data is not.
+    """RAM32M INIT is interleaved, while the underlying data is not.
 
     INIT[::2] = INIT[:32]
     INIT[1::2] = INIT[32:]
@@ -643,104 +642,113 @@ def munge_ram32m_init(init):
     bits = init.replace("64'b", "")[::-1]
     assert len(bits) == 64
 
-    out_init = ['0' for _ in range(64)]
+    out_init = ["0" for _ in range(64)]
     out_init[::2] = bits[:32]
     out_init[1::2] = bits[32:]
 
-    return make_hex_verilog_value(64, int(''.join(out_init[::-1]), 2))
+    return make_hex_verilog_value(64, int("".join(out_init[::-1]), 2))
 
 
 def di_mux(site, bel, di_port, lut, bel_name):
-    """ Implements DI1 mux. """
+    """Implements DI1 mux."""
 
-    if lut == 'A':
-        if site.has_feature('ALUT.DI1MUX.AI'):
-            site.add_sink(bel,
-                          di_port,
-                          "AI",
-                          bel_name,
-                          "DI1",
-                          site_pips=[('site_pip', 'ADI1MUX', 'AI')])
+    if lut == "A":
+        if site.has_feature("ALUT.DI1MUX.AI"):
+            site.add_sink(
+                bel, di_port, "AI", bel_name, "DI1", site_pips=[("site_pip", "ADI1MUX", "AI")]
+            )
         else:
-            if site.has_feature('BLUT.DI1MUX.BI'):
-                site.add_sink(bel,
-                              di_port,
-                              "BI",
-                              bel_name,
-                              "DI1",
-                              site_pips=[
-                                  ('site_pip', 'BDI1MUX', 'BI'),
-                                  ('site_pip', 'ADI1MUX', 'BDI1'),
-                              ])
+            if site.has_feature("BLUT.DI1MUX.BI"):
+                site.add_sink(
+                    bel,
+                    di_port,
+                    "BI",
+                    bel_name,
+                    "DI1",
+                    site_pips=[
+                        ("site_pip", "BDI1MUX", "BI"),
+                        ("site_pip", "ADI1MUX", "BDI1"),
+                    ],
+                )
             else:
-                site.add_sink(bel,
-                              di_port,
-                              "DI",
-                              bel_name,
-                              "DI1",
-                              site_pips=[
-                                  ('site_pip', 'BDI1MUX', 'DI'),
-                                  ('site_pip', 'ADI1MUX', 'BDI1'),
-                              ])
-    elif lut == 'B':
-        if site.has_feature('BLUT.DI1MUX.BI'):
-            site.add_sink(bel,
-                          di_port,
-                          "BI",
-                          bel_name,
-                          "DI1",
-                          site_pips=[
-                              ('site_pip', 'BDI1MUX', 'BI'),
-                          ])
+                site.add_sink(
+                    bel,
+                    di_port,
+                    "DI",
+                    bel_name,
+                    "DI1",
+                    site_pips=[
+                        ("site_pip", "BDI1MUX", "DI"),
+                        ("site_pip", "ADI1MUX", "BDI1"),
+                    ],
+                )
+    elif lut == "B":
+        if site.has_feature("BLUT.DI1MUX.BI"):
+            site.add_sink(
+                bel,
+                di_port,
+                "BI",
+                bel_name,
+                "DI1",
+                site_pips=[
+                    ("site_pip", "BDI1MUX", "BI"),
+                ],
+            )
         else:
-            site.add_sink(bel,
-                          di_port,
-                          "DI",
-                          bel_name,
-                          "DI1",
-                          site_pips=[
-                              ('site_pip', 'BDI1MUX', 'DI'),
-                          ])
-    elif lut == 'C':
-        if site.has_feature('CLUT.DI1MUX.CI'):
-            site.add_sink(bel,
-                          di_port,
-                          "CI",
-                          bel_name,
-                          "DI1",
-                          site_pips=[
-                              ('site_pip', 'CDI1MUX', 'CI'),
-                          ])
+            site.add_sink(
+                bel,
+                di_port,
+                "DI",
+                bel_name,
+                "DI1",
+                site_pips=[
+                    ("site_pip", "BDI1MUX", "DI"),
+                ],
+            )
+    elif lut == "C":
+        if site.has_feature("CLUT.DI1MUX.CI"):
+            site.add_sink(
+                bel,
+                di_port,
+                "CI",
+                bel_name,
+                "DI1",
+                site_pips=[
+                    ("site_pip", "CDI1MUX", "CI"),
+                ],
+            )
         else:
-            site.add_sink(bel,
-                          di_port,
-                          "DI",
-                          bel_name,
-                          "DI1",
-                          site_pips=[
-                              ('site_pip', 'CDI1MUX', 'DI'),
-                          ])
-    elif lut == 'D':
+            site.add_sink(
+                bel,
+                di_port,
+                "DI",
+                bel_name,
+                "DI1",
+                site_pips=[
+                    ("site_pip", "CDI1MUX", "DI"),
+                ],
+            )
+    elif lut == "D":
         site.add_sink(bel, di_port, "DI", bel_name, "DI1")
     else:
         assert False, lut
 
 
 def create_ramd32(bel_name, cell_name):
-    bel = Bel('RAMD32', cell_name)
+    bel = Bel("RAMD32", cell_name)
     bel.set_bel(bel_name)
 
     for idx in range(5):
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f'A{idx + 1}', cell_pin=f'RADR{idx}')
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name,
-                                    bel_pin=f'WA{idx + 1}',
-                                    cell_pin=f'WADR{idx}')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f"A{idx + 1}", cell_pin=f"RADR{idx}")
+        bel.map_bel_pin_to_cell_pin(
+            bel_name=bel_name, bel_pin=f"WA{idx + 1}", cell_pin=f"WADR{idx}"
+        )
 
-    if bel_name.endswith('6LUT'):
+    if bel_name.endswith("6LUT"):
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O6", cell_pin="O")
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="DI2", cell_pin="I")
     else:
-        assert bel_name.endswith('5LUT')
+        assert bel_name.endswith("5LUT")
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O5", cell_pin="O")
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="DI1", cell_pin="I")
 
@@ -751,18 +759,18 @@ def create_ramd32(bel_name, cell_name):
 
 
 def create_rams32(bel_name, cell_name):
-    bel = Bel('RAMS32', cell_name)
+    bel = Bel("RAMS32", cell_name)
     bel.set_bel(bel_name)
 
     for idx in range(5):
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f'A{idx + 1}', cell_pin=f'ADR{idx}')
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f'WA{idx + 1}', cell_pin=f'ADR{idx}')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f"A{idx + 1}", cell_pin=f"ADR{idx}")
+        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f"WA{idx + 1}", cell_pin=f"ADR{idx}")
 
-    if bel_name.endswith('6LUT'):
+    if bel_name.endswith("6LUT"):
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O6", cell_pin="O")
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="DI2", cell_pin="I")
     else:
-        assert bel_name.endswith('5LUT')
+        assert bel_name.endswith("5LUT")
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O5", cell_pin="O")
         bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="DI1", cell_pin="I")
 
@@ -773,16 +781,16 @@ def create_rams32(bel_name, cell_name):
 
 
 def create_ramd64e(bel_name, cell_name):
-    bel = Bel('RAMD64E', cell_name)
+    bel = Bel("RAMD64E", cell_name)
     bel.set_bel(bel_name)
 
     for idx in range(6):
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f'A{idx + 1}', cell_pin=f'RADR{idx}')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f"A{idx + 1}", cell_pin=f"RADR{idx}")
 
     for idx in range(8):
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name,
-                                    bel_pin=f'WA{idx + 1}',
-                                    cell_pin=f'WADR{idx}')
+        bel.map_bel_pin_to_cell_pin(
+            bel_name=bel_name, bel_pin=f"WA{idx + 1}", cell_pin=f"WADR{idx}"
+        )
 
     bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O6", cell_pin="O")
     bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="DI1", cell_pin="I")
@@ -793,17 +801,17 @@ def create_ramd64e(bel_name, cell_name):
 
 
 def create_rams64e(bel_name, cell_name):
-    bel = Bel('RAMS64E', cell_name)
+    bel = Bel("RAMS64E", cell_name)
     bel.set_bel(bel_name)
 
     for idx in range(6):
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f'A{idx + 1}', cell_pin=f'ADR{idx}')
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f'WA{idx + 1}', cell_pin=f'ADR{idx}')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f"A{idx + 1}", cell_pin=f"ADR{idx}")
+        bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin=f"WA{idx + 1}", cell_pin=f"ADR{idx}")
 
     for idx in [6, 7]:
-        bel.map_bel_pin_to_cell_pin(bel_name=bel_name,
-                                    bel_pin=f'WA{idx + 1}',
-                                    cell_pin=f'WADR{idx}')
+        bel.map_bel_pin_to_cell_pin(
+            bel_name=bel_name, bel_pin=f"WA{idx + 1}", cell_pin=f"WADR{idx}"
+        )
 
     bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="O6", cell_pin="O")
     bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="DI1", cell_pin="I")
@@ -814,33 +822,31 @@ def create_rams64e(bel_name, cell_name):
 
 
 def create_f7mux(bel_name, cell_name):
-    bel = Bel('MUXF7', cell_name)
+    bel = Bel("MUXF7", cell_name)
     bel.set_bel(bel_name)
 
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='0', cell_pin='I0')
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='1', cell_pin='I1')
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='S0', cell_pin='S')
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='OUT', cell_pin='O')
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="0", cell_pin="I0")
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="1", cell_pin="I1")
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="S0", cell_pin="S")
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="OUT", cell_pin="O")
 
     return bel
 
 
 def create_f8mux(bel_name, cell_name):
-    bel = Bel('MUXF8', cell_name)
+    bel = Bel("MUXF8", cell_name)
     bel.set_bel(bel_name)
 
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='0', cell_pin='I0')
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='1', cell_pin='I1')
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='S0', cell_pin='S')
-    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin='OUT', cell_pin='O')
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="0", cell_pin="I0")
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="1", cell_pin="I1")
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="S0", cell_pin="S")
+    bel.map_bel_pin_to_cell_pin(bel_name=bel_name, bel_pin="OUT", cell_pin="O")
 
     return bel
 
 
 def process_slice(top, s):
-    """ Convert SLICE features in Bel and Site objects.
-
-    """
+    """Convert SLICE features in Bel and Site objects."""
     """
     Available options:
 
@@ -875,76 +881,85 @@ def process_slice(top, s):
     SLICEM_X0.WEMUX.CE
     """
 
-    aparts = s[0].feature.split('.')
+    aparts = s[0].feature.split(".")
 
-    mlut = aparts[1].startswith('SLICEM')
+    mlut = aparts[1].startswith("SLICEM")
 
     site_obj = get_clb_site(top.db, top.grid, tile=aparts[0], site=aparts[1])
     site = Site(s, site_obj)
 
     def connect_ce_sr(bel, ce, sr):
-        if site.has_feature('CEUSEDMUX'):
-            site.add_sink(bel, ce, 'CE', bel.bel, 'CE', [('site_pip', 'CEUSEDMUX', 'IN')])
+        if site.has_feature("CEUSEDMUX"):
+            site.add_sink(bel, ce, "CE", bel.bel, "CE", [("site_pip", "CEUSEDMUX", "IN")])
         else:
-            site.connect_constant(bel=bel,
-                                  cell_pin=ce,
-                                  bel_name=bel.bel,
-                                  bel_pin='CE',
-                                  value=1,
-                                  source_bel='CEUSEDVCC',
-                                  source_bel_pin='1',
-                                  site_pips=[
-                                      ('site_pip', 'CEUSEDMUX', '1'),
-                                  ])
+            site.connect_constant(
+                bel=bel,
+                cell_pin=ce,
+                bel_name=bel.bel,
+                bel_pin="CE",
+                value=1,
+                source_bel="CEUSEDVCC",
+                source_bel_pin="1",
+                site_pips=[
+                    ("site_pip", "CEUSEDMUX", "1"),
+                ],
+            )
 
-        if site.has_feature('SRUSEDMUX'):
-            site.add_sink(bel, sr, 'SR', bel.bel, 'SR', [('site_pip', 'SRUSEDMUX', 'IN')])
+        if site.has_feature("SRUSEDMUX"):
+            site.add_sink(bel, sr, "SR", bel.bel, "SR", [("site_pip", "SRUSEDMUX", "IN")])
         else:
-            site.connect_constant(bel=bel,
-                                  cell_pin=sr,
-                                  bel_name=bel.bel,
-                                  bel_pin='SR',
-                                  value=0,
-                                  source_bel='SRUSEDGND',
-                                  source_bel_pin='0',
-                                  site_pips=[
-                                      ('site_pip', 'SRUSEDMUX', '0'),
-                                  ])
+            site.connect_constant(
+                bel=bel,
+                cell_pin=sr,
+                bel_name=bel.bel,
+                bel_pin="SR",
+                value=0,
+                source_bel="SRUSEDGND",
+                source_bel_pin="0",
+                site_pips=[
+                    ("site_pip", "SRUSEDMUX", "0"),
+                ],
+            )
 
-    IS_C_INVERTED = int(site.has_feature('CLKINV'))
+    IS_C_INVERTED = int(site.has_feature("CLKINV"))
     if IS_C_INVERTED:
-        clk_site_pips = [('site_pip', 'CLKINV', 'CLK_B')]
+        clk_site_pips = [("site_pip", "CLKINV", "CLK_B")]
     else:
-        clk_site_pips = [('site_pip', 'CLKINV', 'CLK')]
+        clk_site_pips = [("site_pip", "CLKINV", "CLK")]
 
     if mlut:
-        if site.has_feature('WEMUX.CE'):
-            WE = 'CE'
-            we_site_pips = [('site_pip', 'WEMUX', 'CE')]
+        if site.has_feature("WEMUX.CE"):
+            WE = "CE"
+            we_site_pips = [("site_pip", "WEMUX", "CE")]
         else:
-            WE = 'WE'
-            we_site_pips = [('site_pip', 'WEMUX', 'WE')]
+            WE = "WE"
+            we_site_pips = [("site_pip", "WEMUX", "WE")]
 
-    if site.has_feature('DLUT.RAM'):
+    if site.has_feature("DLUT.RAM"):
         # Must be a SLICEM to have RAM set.
         assert mlut
     else:
-        for row in 'ABC':
-            assert not site.has_feature(f'{row}LUT.RAM')
+        for row in "ABC":
+            assert not site.has_feature(f"{row}LUT.RAM")
 
-    muxes = set(('F7AMUX', 'F7BMUX', 'F8MUX'))
+    muxes = set(("F7AMUX", "F7BMUX", "F8MUX"))
 
     luts = {}
     any_srls = False
-    for row in 'ABCD':
-        if site.has_feature(f'{row}LUT.SRL'):
+    for row in "ABCD":
+        if site.has_feature(f"{row}LUT.SRL"):
             any_srls = True
             break
 
     # Add BELs for LUTs/RAMs
-    if not site.has_feature('DLUT.RAM'):
-        chain_features = (None, 'CLUT.DI1MUX.DI_DMC31', 'BLUT.DI1MUX.DI_CMC31',
-                          'ALUT.DI1MUX.BDI1_BMC31', None)
+    if not site.has_feature("DLUT.RAM"):
+        chain_features = (
+            None,
+            "CLUT.DI1MUX.DI_DMC31",
+            "BLUT.DI1MUX.DI_CMC31",
+            "ALUT.DI1MUX.BDI1_BMC31",
+            None,
+        )
         chain_feature_values = []
         for feat in chain_features:
             if feat is not None:
@@ -952,73 +967,74 @@ def process_slice(top, s):
             else:
                 chain_feature_values.append(None)
 
-        for row, up_chain, down_chain in zip('DCBA', chain_feature_values[:4],
-                                             chain_feature_values[1:]):
+        for row, up_chain, down_chain in zip(
+            "DCBA", chain_feature_values[:4], chain_feature_values[1:]
+        ):
             # SRL
-            if site.has_feature(f'{row}LUT.SRL'):
+            if site.has_feature(f"{row}LUT.SRL"):
                 # Cannot have both SRL and DRAM
-                assert not site.has_feature(f'{row}LUT.RAM')
+                assert not site.has_feature(f"{row}LUT.RAM")
 
                 # SRL32
-                if not site.has_feature(f'{row}LUT.SMALL'):
+                if not site.has_feature(f"{row}LUT.SMALL"):
                     srl = create_srl32(site, row, up_chain)
-                    srl.parameters['INIT'] = get_srl32_init(site, row)
+                    srl.parameters["INIT"] = get_srl32_init(site, row)
 
-                    site.add_sink(srl, 'CE', WE, srl.bel, 'WE', site_pips=we_site_pips)
+                    site.add_sink(srl, "CE", WE, srl.bel, "WE", site_pips=we_site_pips)
 
-                    if row == 'A' and site.has_feature('DOUTMUX.MC31'):
+                    if row == "A" and site.has_feature("DOUTMUX.MC31"):
                         down_chain = True
 
-                    if row == 'A' and site.has_feature('DFFMUX.MC31'):
+                    if row == "A" and site.has_feature("DFFMUX.MC31"):
                         down_chain = True
 
                     if down_chain:
-                        site.add_internal_source(srl, 'Q31', f'{row}MC31', srl.bel, 'MC31')
+                        site.add_internal_source(srl, "Q31", f"{row}MC31", srl.bel, "MC31")
                     else:
-                        srl.add_unconnected_port('Q31', None, direction="output")
+                        srl.add_unconnected_port("Q31", None, direction="output")
 
-                    site.add_bel(srl, name=f'{row}6SRL_32')
+                    site.add_bel(srl, name=f"{row}6SRL_32")
 
                 # 2x SRL16
                 else:
                     init = get_srl16_init(site, row)
 
-                    for i, part in enumerate(['5', '6']):
-                        if part == '5' and up_chain:
+                    for i, part in enumerate(["5", "6"]):
+                        if part == "5" and up_chain:
                             # Check if SRL in previous row exists.  If it
                             # doesn't exist, this SRL is impossible and should
                             # not be emitted.
                             row_plus_1 = chr(ord(row) + 1)
-                            up_srl = site.bel_map.get(f'{row_plus_1}6SRL')
+                            up_srl = site.bel_map.get(f"{row_plus_1}6SRL")
                             if not up_srl:
                                 continue
 
                         # Determine whether to use SRL16E or SRLC16E
-                        srl_type = 'SRL16E'
+                        srl_type = "SRL16E"
                         use_mc31 = False
 
-                        if part == '6':
-                            if row == 'A' and site.has_feature('DOUTMUX.MC31'):
-                                srl_type = 'SRLC16E'
+                        if part == "6":
+                            if row == "A" and site.has_feature("DOUTMUX.MC31"):
+                                srl_type = "SRLC16E"
                                 use_mc31 = True
-                            if row == 'A' and site.has_feature('DFFMUX.MC31'):
-                                srl_type = 'SRLC16E'
+                            if row == "A" and site.has_feature("DFFMUX.MC31"):
+                                srl_type = "SRLC16E"
                                 use_mc31 = True
 
                             if down_chain:
-                                srl_type = 'SRLC16E'
+                                srl_type = "SRLC16E"
                                 use_mc31 = True
 
                         # Create the SRL
-                        srl = create_srl16(site, row, srl_type, part, up_chain and part == '5')
-                        srl.parameters['INIT'] = init[i]
+                        srl = create_srl16(site, row, srl_type, part, up_chain and part == "5")
+                        srl.parameters["INIT"] = init[i]
 
-                        site.add_sink(srl, 'CE', WE, srl.bel, 'WE', site_pips=we_site_pips)
+                        site.add_sink(srl, "CE", WE, srl.bel, "WE", site_pips=we_site_pips)
 
                         if use_mc31:
-                            site.add_internal_source(srl, 'Q15', f'{row}MC31', srl.bel, 'MC31')
+                            site.add_internal_source(srl, "Q15", f"{row}MC31", srl.bel, "MC31")
 
-                        site.add_bel(srl, name=f'{row}{part}SRL')
+                        site.add_bel(srl, name=f"{row}{part}SRL")
 
             # LUT
             else:
@@ -1027,372 +1043,404 @@ def process_slice(top, s):
         # DRAM is active.  Determine what BELs are in use.
         lut_modes = decode_dram(site)
 
-        if lut_modes['D'] == 'RAM256X1S':
-            ram256 = Bel('RAM256X1S', priority=3)
-            site.add_sink(ram256, 'WE', WE, 'A6LUT', "WE", site_pips=we_site_pips)
-            site.add_sink(ram256, 'WCLK', 'CLK', 'A6LUT', "CLK", site_pips=clk_site_pips)
-            site.add_sink(ram256,
-                          'D',
-                          'DI',
-                          "A6LUT",
-                          "DI1",
-                          site_pips=[
-                              ('site_pip', 'BDI1MUX', 'DI'),
-                              ('site_pip', 'ADI1MUX', 'BDI1'),
-                          ])
+        if lut_modes["D"] == "RAM256X1S":
+            ram256 = Bel("RAM256X1S", priority=3)
+            site.add_sink(ram256, "WE", WE, "A6LUT", "WE", site_pips=we_site_pips)
+            site.add_sink(ram256, "WCLK", "CLK", "A6LUT", "CLK", site_pips=clk_site_pips)
+            site.add_sink(
+                ram256,
+                "D",
+                "DI",
+                "A6LUT",
+                "DI1",
+                site_pips=[
+                    ("site_pip", "BDI1MUX", "DI"),
+                    ("site_pip", "ADI1MUX", "BDI1"),
+                ],
+            )
 
             for idx in range(6):
-                site.add_sink(ram256, f'A[{idx}]', f'D{idx + 1}', "D6LUT", f'A{idx + 1}')
+                site.add_sink(ram256, f"A[{idx}]", f"D{idx + 1}", "D6LUT", f"A{idx + 1}")
                 # Add fake sinks as they need to be routed to
-                site.add_sink(ram256, f'ADDR_C[{idx}]', f'C{idx + 1}', "C6LUT", f'A{idx + 1}')
-                site.add_sink(ram256, f'ADDR_B[{idx}]', f'B{idx + 1}', "B6LUT", f'A{idx + 1}')
-                site.add_sink(ram256, f'ADDR_A[{idx}]', f'A{idx + 1}', "A6LUT", f'A{idx + 1}')
+                site.add_sink(ram256, f"ADDR_C[{idx}]", f"C{idx + 1}", "C6LUT", f"A{idx + 1}")
+                site.add_sink(ram256, f"ADDR_B[{idx}]", f"B{idx + 1}", "B6LUT", f"A{idx + 1}")
+                site.add_sink(ram256, f"ADDR_A[{idx}]", f"A{idx + 1}", "A6LUT", f"A{idx + 1}")
 
-            site.add_sink(ram256, 'A[6]', "CX", "F7BMUX", "S0")
-            site.add_sink(ram256, 'A[7]', "BX", "F8MUX", "S0")
-            site.add_internal_source(ram256, 'O', 'F8MUX_O', "F8MUX", "OUT")
+            site.add_sink(ram256, "A[6]", "CX", "F7BMUX", "S0")
+            site.add_sink(ram256, "A[7]", "BX", "F8MUX", "S0")
+            site.add_internal_source(ram256, "O", "F8MUX_O", "F8MUX", "OUT")
 
-            for row in 'ABCD':
-                ram256.add_physical_bel(create_rams64e(row + '6LUT', 'RAMS64E_' + row))
+            for row in "ABCD":
+                ram256.add_physical_bel(create_rams64e(row + "6LUT", "RAMS64E_" + row))
 
-            ram256.add_physical_bel(create_f7mux('F7AMUX', 'F7.A'))
-            ram256.add_physical_bel(create_f7mux('F7BMUX', 'F7.B'))
-            ram256.add_physical_bel(create_f7mux('F8MUX', 'F8'))
-            ram256.physical_net_names['F8MUX', 'OUT'] = 'O'
+            ram256.add_physical_bel(create_f7mux("F7AMUX", "F7.A"))
+            ram256.add_physical_bel(create_f7mux("F7BMUX", "F7.B"))
+            ram256.add_physical_bel(create_f7mux("F8MUX", "F8"))
+            ram256.physical_net_names["F8MUX", "OUT"] = "O"
 
             # Add fake sink to preserve routing thorugh AX pin.
             # The AX pin is used in the same net as for the CX pin.
-            site.add_sink(ram256, 'AX', "AX", "F7AMUX", "S0")
+            site.add_sink(ram256, "AX", "AX", "F7AMUX", "S0")
 
-            ram256.parameters['INIT'] = (make_hex_verilog_value(
+            ram256.parameters["INIT"] = make_hex_verilog_value(
                 256,
-                get_shifted_lut_init(site, 'D')
-                | get_shifted_lut_init(site, 'C', 64)
-                | get_shifted_lut_init(site, 'B', 128)
-                | get_shifted_lut_init(site, 'A', 192)))
+                get_shifted_lut_init(site, "D")
+                | get_shifted_lut_init(site, "C", 64)
+                | get_shifted_lut_init(site, "B", 128)
+                | get_shifted_lut_init(site, "A", 192),
+            )
 
             site.add_bel(ram256, name="RAM256X1S")
 
             muxes = set()
 
-            del lut_modes['A']
-            del lut_modes['B']
-            del lut_modes['C']
-            del lut_modes['D']
-        elif lut_modes['D'] == 'RAM128X1S':
-            ram128 = Bel('RAM128X1S', name='RAM128X1S_CD', priority=3)
-            bel_name = 'D6LUT'
-            site.add_sink(ram128, 'WE', WE, bel_name, 'WE', site_pips=we_site_pips)
-            site.add_sink(ram128, 'WCLK', "CLK", bel_name, 'CLK', site_pips=clk_site_pips)
-            di_mux(site, ram128, 'D', 'C', 'C6LUT')
+            del lut_modes["A"]
+            del lut_modes["B"]
+            del lut_modes["C"]
+            del lut_modes["D"]
+        elif lut_modes["D"] == "RAM128X1S":
+            ram128 = Bel("RAM128X1S", name="RAM128X1S_CD", priority=3)
+            bel_name = "D6LUT"
+            site.add_sink(ram128, "WE", WE, bel_name, "WE", site_pips=we_site_pips)
+            site.add_sink(ram128, "WCLK", "CLK", bel_name, "CLK", site_pips=clk_site_pips)
+            di_mux(site, ram128, "D", "C", "C6LUT")
 
             for idx in range(6):
-                site.add_sink(ram128, f'A{idx}', f'D{idx + 1}', 'D6LUT', f'A{idx + 1}')
+                site.add_sink(ram128, f"A{idx}", f"D{idx + 1}", "D6LUT", f"A{idx + 1}")
                 # Add fake sink to route through the C[N] pins
-                site.add_sink(ram128, f'ADDR_C{idx}', f'C{idx + 1}', 'C6LUT', f'A{idx + 1}')
+                site.add_sink(ram128, f"ADDR_C{idx}", f"C{idx + 1}", "C6LUT", f"A{idx + 1}")
 
-            site.add_sink(ram128, 'A6', "CX", 'F7BMUX', 'S0')
-            site.link_site_routing([('bel_pin', 'CX', 'CX', 'site_source'),
-                                    ('site_pip', 'WA7USED', '0'),
-                                    ('bel_pin', 'A6LUT', 'WA7', 'input')])
-            site.add_internal_source(ram128, 'O', 'F7BMUX_O', 'F7BMUX', 'OUT')
+            site.add_sink(ram128, "A6", "CX", "F7BMUX", "S0")
+            site.link_site_routing(
+                [
+                    ("bel_pin", "CX", "CX", "site_source"),
+                    ("site_pip", "WA7USED", "0"),
+                    ("bel_pin", "A6LUT", "WA7", "input"),
+                ]
+            )
+            site.add_internal_source(ram128, "O", "F7BMUX_O", "F7BMUX", "OUT")
 
-            ram128.parameters['INIT'] = make_hex_verilog_value(
-                128, (get_shifted_lut_init(site, 'D')
-                      | get_shifted_lut_init(site, 'C', 64)))
+            ram128.parameters["INIT"] = make_hex_verilog_value(
+                128, (get_shifted_lut_init(site, "D") | get_shifted_lut_init(site, "C", 64))
+            )
 
-            ram128.add_physical_bel(create_rams64e('D6LUT', 'LOW'))
-            ram128.add_physical_bel(create_rams64e('C6LUT', 'HIGH'))
-            ram128.add_physical_bel(create_f7mux('F7BMUX', 'F7'))
-            ram128.physical_net_names['F7BMUX', 'OUT'] = 'O'
+            ram128.add_physical_bel(create_rams64e("D6LUT", "LOW"))
+            ram128.add_physical_bel(create_rams64e("C6LUT", "HIGH"))
+            ram128.add_physical_bel(create_f7mux("F7BMUX", "F7"))
+            ram128.physical_net_names["F7BMUX", "OUT"] = "O"
 
-            site.add_bel(ram128, name='RAM128X1S_CD')
-            muxes.remove('F7BMUX')
+            site.add_bel(ram128, name="RAM128X1S_CD")
+            muxes.remove("F7BMUX")
 
-            del lut_modes['C']
-            del lut_modes['D']
+            del lut_modes["C"]
+            del lut_modes["D"]
 
-            if lut_modes['B'] == 'RAM128X1S':
-                bel_name = 'B6LUT'
-                ram128 = Bel('RAM128X1S', name='RAM128X1S_AB', priority=4)
-                site.add_sink(ram128, 'WE', WE, bel_name, 'WE', site_pips=we_site_pips)
-                site.add_sink(ram128, 'WCLK', "CLK", bel_name, 'CLK', site_pips=clk_site_pips)
+            if lut_modes["B"] == "RAM128X1S":
+                bel_name = "B6LUT"
+                ram128 = Bel("RAM128X1S", name="RAM128X1S_AB", priority=4)
+                site.add_sink(ram128, "WE", WE, bel_name, "WE", site_pips=we_site_pips)
+                site.add_sink(ram128, "WCLK", "CLK", bel_name, "CLK", site_pips=clk_site_pips)
 
-                di_mux(site, ram128, 'D', 'A', 'A6LUT')
+                di_mux(site, ram128, "D", "A", "A6LUT")
 
                 for idx in range(6):
-                    site.add_sink(ram128, f'A{idx}', f'B{idx + 1}', 'B6LUT', f'A{idx + 1}')
+                    site.add_sink(ram128, f"A{idx}", f"B{idx + 1}", "B6LUT", f"A{idx + 1}")
                     # Add fake sink to route through the A[N] pins
-                    site.add_sink(ram128, f'ADDR_A{idx}', f'A{idx + 1}', 'A6LUT', f'A{idx + 1}')
+                    site.add_sink(ram128, f"ADDR_A{idx}", f"A{idx + 1}", "A6LUT", f"A{idx + 1}")
 
-                site.add_sink(ram128, 'A6', "AX", 'F7AMUX', 'S0')
+                site.add_sink(ram128, "A6", "AX", "F7AMUX", "S0")
 
-                site.add_internal_source(ram128, 'O', 'F7AMUX_O', 'F7AMUX', 'OUT')
+                site.add_internal_source(ram128, "O", "F7AMUX_O", "F7AMUX", "OUT")
 
-                ram128.parameters['INIT'] = make_hex_verilog_value(
-                    128, (get_shifted_lut_init(site, 'B')
-                          | get_shifted_lut_init(site, 'A', 64)))
+                ram128.parameters["INIT"] = make_hex_verilog_value(
+                    128, (get_shifted_lut_init(site, "B") | get_shifted_lut_init(site, "A", 64))
+                )
 
-                site.add_bel(ram128, name='RAM128X1S_AB')
+                site.add_bel(ram128, name="RAM128X1S_AB")
 
-                ram128.add_physical_bel(create_rams64e('B6LUT', 'LOW'))
-                ram128.add_physical_bel(create_rams64e('A6LUT', 'HIGH'))
-                ram128.add_physical_bel(create_f7mux('F7AMUX', 'F7'))
-                ram128.physical_net_names['F7AMUX', 'OUT'] = 'O'
+                ram128.add_physical_bel(create_rams64e("B6LUT", "LOW"))
+                ram128.add_physical_bel(create_rams64e("A6LUT", "HIGH"))
+                ram128.add_physical_bel(create_f7mux("F7AMUX", "F7"))
+                ram128.physical_net_names["F7AMUX", "OUT"] = "O"
 
-                muxes.remove('F7AMUX')
+                muxes.remove("F7AMUX")
 
-                del lut_modes['A']
-                del lut_modes['B']
+                del lut_modes["A"]
+                del lut_modes["B"]
 
-        elif lut_modes['D'] == 'RAM128X1D':
-            ram128 = Bel('RAM128X1D', priority=3)
+        elif lut_modes["D"] == "RAM128X1D":
+            ram128 = Bel("RAM128X1D", priority=3)
 
-            site.add_sink(ram128, 'WE', WE, 'A6LUT', "WE", site_pips=we_site_pips)
-            site.add_sink(ram128, 'WCLK', "CLK", 'A6LUT', "CLK", site_pips=clk_site_pips)
-            site.add_sink(ram128,
-                          'D',
-                          "DI",
-                          "A6LUT",
-                          "DI1",
-                          site_pips=[
-                              ('site_pip', 'BDI1MUX', 'DI'),
-                              ('site_pip', 'ADI1MUX', 'BDI1'),
-                          ])
+            site.add_sink(ram128, "WE", WE, "A6LUT", "WE", site_pips=we_site_pips)
+            site.add_sink(ram128, "WCLK", "CLK", "A6LUT", "CLK", site_pips=clk_site_pips)
+            site.add_sink(
+                ram128,
+                "D",
+                "DI",
+                "A6LUT",
+                "DI1",
+                site_pips=[
+                    ("site_pip", "BDI1MUX", "DI"),
+                    ("site_pip", "ADI1MUX", "BDI1"),
+                ],
+            )
 
-            site.link_site_routing([
-                ('bel_pin', 'DI', 'DI', 'site_source'),
-                ('site_pip', 'CDI1MUX', 'DI'),
-                ('bel_pin', 'C6LUT', 'DI1', 'input'),
-            ])
+            site.link_site_routing(
+                [
+                    ("bel_pin", "DI", "DI", "site_source"),
+                    ("site_pip", "CDI1MUX", "DI"),
+                    ("bel_pin", "C6LUT", "DI1", "input"),
+                ]
+            )
 
             for idx in range(6):
-                site.add_sink(ram128, f'A[{idx}]', f'D{idx + 1}', "D6LUT", f'A{idx + 1}')
+                site.add_sink(ram128, f"A[{idx}]", f"D{idx + 1}", "D6LUT", f"A{idx + 1}")
                 # Add fake sink to route through the C[N] pins
-                site.add_sink(ram128,
-                              f'ADDR_C[{idx}]',
-                              f'C{idx + 1}',
-                              "C6LUT",
-                              f'A{idx + 1}',
-                              real_cell_pin=f'A[{idx}]')
-                site.add_sink(ram128, f'DPRA[{idx}]', f'B{idx + 1}', "B6LUT", f'A{idx + 1}')
+                site.add_sink(
+                    ram128,
+                    f"ADDR_C[{idx}]",
+                    f"C{idx + 1}",
+                    "C6LUT",
+                    f"A{idx + 1}",
+                    real_cell_pin=f"A[{idx}]",
+                )
+                site.add_sink(ram128, f"DPRA[{idx}]", f"B{idx + 1}", "B6LUT", f"A{idx + 1}")
                 # Add fake sink to route through the A[N] pins
-                site.add_sink(ram128,
-                              f'DATA_A[{idx}]',
-                              f'A{idx + 1}',
-                              "A6LUT",
-                              f'A{idx + 1}',
-                              real_cell_pin=f'DPRA[{idx}]')
+                site.add_sink(
+                    ram128,
+                    f"DATA_A[{idx}]",
+                    f"A{idx + 1}",
+                    "A6LUT",
+                    f"A{idx + 1}",
+                    real_cell_pin=f"DPRA[{idx}]",
+                )
 
-            site.add_sink(ram128, 'A[6]', "CX", "F7BMUX", "S0")
-            site.link_site_routing([('bel_pin', 'CX', 'CX', 'site_source'),
-                                    ('site_pip', 'WA7USED', '0'),
-                                    ('bel_pin', 'A6LUT', 'WA7', 'input')])
-            site.add_sink(ram128, 'DPRA[6]', "AX", "F7AMUX", "S0")
+            site.add_sink(ram128, "A[6]", "CX", "F7BMUX", "S0")
+            site.link_site_routing(
+                [
+                    ("bel_pin", "CX", "CX", "site_source"),
+                    ("site_pip", "WA7USED", "0"),
+                    ("bel_pin", "A6LUT", "WA7", "input"),
+                ]
+            )
+            site.add_sink(ram128, "DPRA[6]", "AX", "F7AMUX", "S0")
 
-            site.add_internal_source(ram128, 'SPO', 'F7BMUX_O', "F7BMUX", "OUT")
-            site.add_internal_source(ram128, 'DPO', 'F7AMUX_O', "F7AMUX", "OUT")
+            site.add_internal_source(ram128, "SPO", "F7BMUX_O", "F7BMUX", "OUT")
+            site.add_internal_source(ram128, "DPO", "F7AMUX_O", "F7AMUX", "OUT")
 
-            site.link_site_routing([('bel_pin', 'D6LUT', 'O6', 'output'),
-                                    ('bel_pin', 'F7BMUX', '0', 'input')])
-            site.link_site_routing([('bel_pin', 'C6LUT', 'O6', 'output'),
-                                    ('bel_pin', 'F7BMUX', '1', 'input')])
-            site.link_site_routing([('bel_pin', 'B6LUT', 'O6', 'output'),
-                                    ('bel_pin', 'F7AMUX', '0', 'input')])
-            site.link_site_routing([('bel_pin', 'A6LUT', 'O6', 'output'),
-                                    ('bel_pin', 'F7AMUX', '1', 'input')])
+            site.link_site_routing(
+                [("bel_pin", "D6LUT", "O6", "output"), ("bel_pin", "F7BMUX", "0", "input")]
+            )
+            site.link_site_routing(
+                [("bel_pin", "C6LUT", "O6", "output"), ("bel_pin", "F7BMUX", "1", "input")]
+            )
+            site.link_site_routing(
+                [("bel_pin", "B6LUT", "O6", "output"), ("bel_pin", "F7AMUX", "0", "input")]
+            )
+            site.link_site_routing(
+                [("bel_pin", "A6LUT", "O6", "output"), ("bel_pin", "F7AMUX", "1", "input")]
+            )
 
-            ram128.physical_net_names['D6LUT', 'O6'] = 'SPO0'
-            ram128.physical_net_names['C6LUT', 'O6'] = 'SPO1'
-            ram128.physical_net_names['B6LUT', 'O6'] = 'DPO0'
-            ram128.physical_net_names['A6LUT', 'O6'] = 'DPO1'
+            ram128.physical_net_names["D6LUT", "O6"] = "SPO0"
+            ram128.physical_net_names["C6LUT", "O6"] = "SPO1"
+            ram128.physical_net_names["B6LUT", "O6"] = "DPO0"
+            ram128.physical_net_names["A6LUT", "O6"] = "DPO1"
 
-            ram128.add_physical_bel(create_ramd64e('D6LUT', 'SP.LOW'))
-            ram128.add_physical_bel(create_ramd64e('C6LUT', 'SP.HIGH'))
-            ram128.add_physical_bel(create_ramd64e('B6LUT', 'DP.LOW'))
-            ram128.add_physical_bel(create_ramd64e('A6LUT', 'DP.HIGH'))
+            ram128.add_physical_bel(create_ramd64e("D6LUT", "SP.LOW"))
+            ram128.add_physical_bel(create_ramd64e("C6LUT", "SP.HIGH"))
+            ram128.add_physical_bel(create_ramd64e("B6LUT", "DP.LOW"))
+            ram128.add_physical_bel(create_ramd64e("A6LUT", "DP.HIGH"))
 
-            ram128.add_physical_bel(create_f7mux('F7BMUX', 'F7.SP'))
-            ram128.add_physical_bel(create_f7mux('F7AMUX', 'F7.DP'))
+            ram128.add_physical_bel(create_f7mux("F7BMUX", "F7.SP"))
+            ram128.add_physical_bel(create_f7mux("F7AMUX", "F7.DP"))
 
-            ram128.parameters['INIT'] = make_hex_verilog_value(
-                128, (get_shifted_lut_init(site, 'D')
-                      | get_shifted_lut_init(site, 'C', 64)))
+            ram128.parameters["INIT"] = make_hex_verilog_value(
+                128, (get_shifted_lut_init(site, "D") | get_shifted_lut_init(site, "C", 64))
+            )
 
-            other_init = make_hex_verilog_value(128, (get_shifted_lut_init(site, 'B')
-                                                      | get_shifted_lut_init(site, 'A', 64)))
+            other_init = make_hex_verilog_value(
+                128, (get_shifted_lut_init(site, "B") | get_shifted_lut_init(site, "A", 64))
+            )
 
-            assert ram128.parameters['INIT'] == other_init
+            assert ram128.parameters["INIT"] == other_init
 
             site.add_bel(ram128, name="RAM128X1D")
 
-            muxes.remove('F7AMUX')
-            muxes.remove('F7BMUX')
+            muxes.remove("F7AMUX")
+            muxes.remove("F7BMUX")
 
-            del lut_modes['A']
-            del lut_modes['B']
-            del lut_modes['C']
-            del lut_modes['D']
-        elif lut_modes['D'] == 'RAM64M':
-            del lut_modes['D']
+            del lut_modes["A"]
+            del lut_modes["B"]
+            del lut_modes["C"]
+            del lut_modes["D"]
+        elif lut_modes["D"] == "RAM64M":
+            del lut_modes["D"]
 
-            ram64m = Bel('RAM64M', name='RAM64M', priority=3)
+            ram64m = Bel("RAM64M", name="RAM64M", priority=3)
 
-            site.add_sink(ram64m, 'WE', WE, 'A6LUT', "WE", site_pips=we_site_pips)
-            site.add_sink(ram64m, 'WCLK', "CLK", 'A6LUT', "CLK", site_pips=clk_site_pips)
+            site.add_sink(ram64m, "WE", WE, "A6LUT", "WE", site_pips=we_site_pips)
+            site.add_sink(ram64m, "WCLK", "CLK", "A6LUT", "CLK", site_pips=clk_site_pips)
 
-            di_mux(site, ram64m, 'DIA', 'A', 'A6LUT')
-            di_mux(site, ram64m, 'DIB', 'B', 'B6LUT')
-            di_mux(site, ram64m, 'DIC', 'C', 'C6LUT')
-            di_mux(site, ram64m, 'DID', 'D', 'D6LUT')
+            di_mux(site, ram64m, "DIA", "A", "A6LUT")
+            di_mux(site, ram64m, "DIB", "B", "B6LUT")
+            di_mux(site, ram64m, "DIC", "C", "C6LUT")
+            di_mux(site, ram64m, "DID", "D", "D6LUT")
 
-            for lut in 'ABCD':
-                bel_name = f'{lut}6LUT'
-                phys_bel = create_ramd64e(bel_name, f'RAM{lut}')
+            for lut in "ABCD":
+                bel_name = f"{lut}6LUT"
+                phys_bel = create_ramd64e(bel_name, f"RAM{lut}")
 
-                site.add_internal_source(ram64m, 'DO' + lut, lut + "O6", bel_name, "O6")
+                site.add_internal_source(ram64m, "DO" + lut, lut + "O6", bel_name, "O6")
 
                 for idx in range(6):
-                    site.add_sink(ram64m, f'ADDR{lut}[{idx}]', f'{lut}{idx + 1}', bel_name,
-                                  f'A{idx + 1}')
+                    site.add_sink(
+                        ram64m, f"ADDR{lut}[{idx}]", f"{lut}{idx + 1}", bel_name, f"A{idx + 1}"
+                    )
 
                 ram64m.add_physical_bel(phys_bel)
-                ram64m.physical_net_names[bel_name, 'O6'] = 'DO' + lut
+                ram64m.physical_net_names[bel_name, "O6"] = "DO" + lut
 
-                ram64m.parameters['INIT_' + lut] = get_lut_hex_init(site, lut)
+                ram64m.parameters["INIT_" + lut] = get_lut_hex_init(site, lut)
 
             site.add_bel(ram64m)
-        elif lut_modes['D'] == 'RAM32M':
-            del lut_modes['D']
+        elif lut_modes["D"] == "RAM32M":
+            del lut_modes["D"]
 
-            ram32m = Bel('RAM32M', name='RAM32M', priority=3)
+            ram32m = Bel("RAM32M", name="RAM32M", priority=3)
 
-            site.add_sink(ram32m, 'WE', WE, 'A6LUT', "WE", site_pips=we_site_pips)
-            site.add_sink(ram32m, 'WCLK', "CLK", 'A6LUT', "CLK", site_pips=clk_site_pips)
+            site.add_sink(ram32m, "WE", WE, "A6LUT", "WE", site_pips=we_site_pips)
+            site.add_sink(ram32m, "WCLK", "CLK", "A6LUT", "CLK", site_pips=clk_site_pips)
 
-            di_mux(site, ram32m, 'DIA[0]', 'A', 'A6LUT')
-            di_mux(site, ram32m, 'DIB[0]', 'B', 'B6LUT')
-            di_mux(site, ram32m, 'DIC[0]', 'C', 'C6LUT')
-            di_mux(site, ram32m, 'DID[0]', 'D', 'D6LUT')
+            di_mux(site, ram32m, "DIA[0]", "A", "A6LUT")
+            di_mux(site, ram32m, "DIB[0]", "B", "B6LUT")
+            di_mux(site, ram32m, "DIC[0]", "C", "C6LUT")
+            di_mux(site, ram32m, "DID[0]", "D", "D6LUT")
 
-            for lut in 'ABCD':
-                bel_name = f'{lut}6LUT'
-                site.add_sink(ram32m, f'DI{lut}[1]', lut + "X", bel_name, 'DI2')
-                site.add_internal_source(ram32m, f'DO{lut}[1]', lut + "O6", bel_name, "O6")
+            for lut in "ABCD":
+                bel_name = f"{lut}6LUT"
+                site.add_sink(ram32m, f"DI{lut}[1]", lut + "X", bel_name, "DI2")
+                site.add_internal_source(ram32m, f"DO{lut}[1]", lut + "O6", bel_name, "O6")
 
-                site.add_internal_source(ram32m, f'DO{lut}[0]', lut + "O5", f'{lut}5LUT', "O5")
+                site.add_internal_source(ram32m, f"DO{lut}[0]", lut + "O5", f"{lut}5LUT", "O5")
 
                 for idx in range(6):
-                    site.add_sink(ram32m, f'ADDR{lut}[{idx}]', f'{lut}{idx + 1}', bel_name,
-                                  f'A{idx + 1}')
+                    site.add_sink(
+                        ram32m, f"ADDR{lut}[{idx}]", f"{lut}{idx + 1}", bel_name, f"A{idx + 1}"
+                    )
 
-                ram32m.parameters['INIT_' + lut] = munge_ram32m_init(get_lut_init(site, lut))
+                ram32m.parameters["INIT_" + lut] = munge_ram32m_init(get_lut_init(site, lut))
 
-                if lut == 'D':
-                    ram32m.add_physical_bel(create_rams32(f'{lut}6LUT', f'RAM{lut}_D1'))
-                    ram32m.add_physical_bel(create_rams32(f'{lut}5LUT', f'RAM{lut}'))
+                if lut == "D":
+                    ram32m.add_physical_bel(create_rams32(f"{lut}6LUT", f"RAM{lut}_D1"))
+                    ram32m.add_physical_bel(create_rams32(f"{lut}5LUT", f"RAM{lut}"))
                 else:
-                    ram32m.add_physical_bel(create_ramd32(f'{lut}6LUT', f'RAM{lut}_D1'))
-                    ram32m.add_physical_bel(create_ramd32(f'{lut}5LUT', f'RAM{lut}'))
+                    ram32m.add_physical_bel(create_ramd32(f"{lut}6LUT", f"RAM{lut}_D1"))
+                    ram32m.add_physical_bel(create_ramd32(f"{lut}5LUT", f"RAM{lut}"))
 
-                ram32m.physical_net_names[lut + '6LUT', 'O6'] = f'DO{lut}1'
-                ram32m.physical_net_names[lut + '5LUT', 'O5'] = f'DO{lut}0'
+                ram32m.physical_net_names[lut + "6LUT", "O6"] = f"DO{lut}1"
+                ram32m.physical_net_names[lut + "5LUT", "O5"] = f"DO{lut}0"
 
-            site.add_bel(ram32m, name='RAM32M')
+            site.add_bel(ram32m, name="RAM32M")
 
-        for priority, lut in zip([4, 3], 'BD'):
+        for priority, lut in zip([4, 3], "BD"):
             if lut not in lut_modes:
                 continue
 
             minus_one = chr(ord(lut) - 1)
 
-            if lut_modes[lut] == 'RAM64X1D':
+            if lut_modes[lut] == "RAM64X1D":
                 assert lut_modes[minus_one] == lut_modes[lut]
 
-                ram64 = Bel('RAM64X1D', name='RAM64X1D_' + minus_one + lut, priority=priority)
-                ram64.set_bel(minus_one + '6LUT')
+                ram64 = Bel("RAM64X1D", name="RAM64X1D_" + minus_one + lut, priority=priority)
+                ram64.set_bel(minus_one + "6LUT")
 
-                upper_lut = lut + '6LUT'
-                lower_lut = minus_one + '6LUT'
+                upper_lut = lut + "6LUT"
+                lower_lut = minus_one + "6LUT"
 
-                site.add_sink(ram64, 'WE', WE, lower_lut, "WE", site_pips=we_site_pips)
-                site.add_sink(ram64, 'WCLK', "CLK", lower_lut, "CLK", site_pips=clk_site_pips)
-                di_mux(site, ram64, 'D', minus_one, lower_lut)
+                site.add_sink(ram64, "WE", WE, lower_lut, "WE", site_pips=we_site_pips)
+                site.add_sink(ram64, "WCLK", "CLK", lower_lut, "CLK", site_pips=clk_site_pips)
+                di_mux(site, ram64, "D", minus_one, lower_lut)
 
-                upper_bel = create_ramd64e(upper_lut, 'SP')
-                lower_bel = create_ramd64e(lower_lut, 'DP')
+                upper_bel = create_ramd64e(upper_lut, "SP")
+                lower_bel = create_ramd64e(lower_lut, "DP")
 
                 ram64.add_physical_bel(upper_bel)
                 ram64.add_physical_bel(lower_bel)
 
-                ram64.physical_net_names[upper_lut, 'O6'] = 'SPO'
-                ram64.physical_net_names[lower_lut, 'O6'] = 'DPO'
+                ram64.physical_net_names[upper_lut, "O6"] = "SPO"
+                ram64.physical_net_names[lower_lut, "O6"] = "DPO"
 
                 for idx in range(6):
-                    site.add_sink(ram64, f'A{idx}', f'{lut}{idx + 1}', upper_lut, f'A{idx + 1}')
-                    site.add_sink(ram64, f'DPRA{idx}', f'{minus_one}{idx + 1}', lower_lut,
-                                  f'A{idx + 1}')
+                    site.add_sink(ram64, f"A{idx}", f"{lut}{idx + 1}", upper_lut, f"A{idx + 1}")
+                    site.add_sink(
+                        ram64, f"DPRA{idx}", f"{minus_one}{idx + 1}", lower_lut, f"A{idx + 1}"
+                    )
 
-                site.add_internal_source(ram64, 'SPO', lut + "O6", upper_lut, "O6")
-                site.add_internal_source(ram64, 'DPO', minus_one + "O6", lower_lut, "O6")
+                site.add_internal_source(ram64, "SPO", lut + "O6", upper_lut, "O6")
+                site.add_internal_source(ram64, "DPO", minus_one + "O6", lower_lut, "O6")
 
-                ram64.parameters['INIT'] = get_lut_hex_init(site, lut)
+                ram64.parameters["INIT"] = get_lut_hex_init(site, lut)
                 other_init = get_lut_hex_init(site, minus_one)
 
-                assert ram64.parameters['INIT'] == other_init
+                assert ram64.parameters["INIT"] == other_init
 
                 site.add_bel(ram64)
 
                 del lut_modes[lut]
                 del lut_modes[minus_one]
-            elif lut_modes[lut] == 'RAM32X1D':
+            elif lut_modes[lut] == "RAM32X1D":
                 ram32 = [
-                    Bel('RAM32X1D', name=f'RAM32X1D_{lut}_{idx}', priority=priority + 1 - idx)
+                    Bel("RAM32X1D", name=f"RAM32X1D_{lut}_{idx}", priority=priority + 1 - idx)
                     for idx in range(2)
                 ]
 
-                ram32[0].set_bel(f'{lut}6LUT')
-                ram32[1].set_bel(f'{lut}5LUT')
+                ram32[0].set_bel(f"{lut}6LUT")
+                ram32[1].set_bel(f"{lut}5LUT")
 
-                for idx, sub_bel in zip(range(2), ['6', '5']):
-                    bel_name = f'{lut}{sub_bel}LUT'
-                    minus_bel_name = f'{minus_one}{sub_bel}LUT'
+                for idx, sub_bel in zip(range(2), ["6", "5"]):
+                    bel_name = f"{lut}{sub_bel}LUT"
+                    minus_bel_name = f"{minus_one}{sub_bel}LUT"
 
-                    site.add_sink(ram32[idx], 'WE', WE, bel_name, 'WE', site_pips=we_site_pips)
-                    site.add_sink(ram32[idx],
-                                  'WCLK',
-                                  "CLK",
-                                  bel_name,
-                                  'CLK',
-                                  site_pips=clk_site_pips)
+                    site.add_sink(ram32[idx], "WE", WE, bel_name, "WE", site_pips=we_site_pips)
+                    site.add_sink(
+                        ram32[idx], "WCLK", "CLK", bel_name, "CLK", site_pips=clk_site_pips
+                    )
                     for aidx in range(6):
-                        site.add_sink(ram32[idx], f'A{aidx}', f'{lut}{aidx + 1}', bel_name,
-                                      f'A{aidx + 1}')
-                        site.add_sink(ram32[idx], f'DPRA{aidx}', f'{minus_one}{aidx + 1}',
-                                      minus_bel_name, f'A{aidx + 1}')
+                        site.add_sink(
+                            ram32[idx], f"A{aidx}", f"{lut}{aidx + 1}", bel_name, f"A{aidx + 1}"
+                        )
+                        site.add_sink(
+                            ram32[idx],
+                            f"DPRA{aidx}",
+                            f"{minus_one}{aidx + 1}",
+                            minus_bel_name,
+                            f"A{aidx + 1}",
+                        )
 
-                    ram32[idx].add_physical_bel(create_ramd32(bel_name, 'SP'))
-                    ram32[idx].add_physical_bel(create_ramd32(minus_bel_name, 'DP'))
+                    ram32[idx].add_physical_bel(create_ramd32(bel_name, "SP"))
+                    ram32[idx].add_physical_bel(create_ramd32(minus_bel_name, "DP"))
 
-                    if sub_bel == '5':
-                        ram32[idx].physical_net_names[bel_name, 'O5'] = 'SPO'
-                        ram32[idx].physical_net_names[minus_bel_name, 'O5'] = 'DPO'
+                    if sub_bel == "5":
+                        ram32[idx].physical_net_names[bel_name, "O5"] = "SPO"
+                        ram32[idx].physical_net_names[minus_bel_name, "O5"] = "DPO"
                     else:
-                        ram32[idx].physical_net_names[bel_name, 'O6'] = 'SPO'
-                        ram32[idx].physical_net_names[minus_bel_name, 'O6'] = 'DPO'
+                        ram32[idx].physical_net_names[bel_name, "O6"] = "SPO"
+                        ram32[idx].physical_net_names[minus_bel_name, "O6"] = "DPO"
 
-                site.add_sink(ram32[0], 'D', lut + "X", f'{lut}6LUT', 'DI2')
-                site.add_sink(ram32[0], 'D0', minus_one + "X", f'{minus_one}6LUT', 'DI2')
+                site.add_sink(ram32[0], "D", lut + "X", f"{lut}6LUT", "DI2")
+                site.add_sink(ram32[0], "D0", minus_one + "X", f"{minus_one}6LUT", "DI2")
 
-                site.add_internal_source(ram32[0], 'SPO', lut + "O6", f'{lut}6LUT', 'O6')
-                site.add_internal_source(ram32[0], 'DPO', minus_one + "O6", f'{minus_one}6LUT',
-                                         'O6')
+                site.add_internal_source(ram32[0], "SPO", lut + "O6", f"{lut}6LUT", "O6")
+                site.add_internal_source(
+                    ram32[0], "DPO", minus_one + "O6", f"{minus_one}6LUT", "O6"
+                )
 
-                di_mux(site, ram32[1], 'D', lut, f'{lut}5LUT')
-                di_mux(site, ram32[1], 'D0', minus_one, f'{minus_one}5LUT')
-                site.add_internal_source(ram32[1], 'SPO', lut + "O5", f'{lut}5LUT', 'O5')
-                site.add_internal_source(ram32[1], 'DPO', minus_one + "O5", f'{minus_one}5LUT',
-                                         'O5')
+                di_mux(site, ram32[1], "D", lut, f"{lut}5LUT")
+                di_mux(site, ram32[1], "D0", minus_one, f"{minus_one}5LUT")
+                site.add_internal_source(ram32[1], "SPO", lut + "O5", f"{lut}5LUT", "O5")
+                site.add_internal_source(
+                    ram32[1], "DPO", minus_one + "O5", f"{minus_one}5LUT", "O5"
+                )
 
                 lut_init = get_lut_init(site, lut)
                 other_init = get_lut_init(site, minus_one)
@@ -1400,8 +1448,8 @@ def process_slice(top, s):
 
                 bits = lut_init.replace("64'b", "")
                 assert len(bits) == 64
-                ram32[0].parameters['INIT'] = make_hex_verilog_value(32, int(bits[:32], 2))
-                ram32[1].parameters['INIT'] = make_hex_verilog_value(32, int(bits[32:], 2))
+                ram32[0].parameters["INIT"] = make_hex_verilog_value(32, int(bits[:32], 2))
+                ram32[1].parameters["INIT"] = make_hex_verilog_value(32, int(bits[32:], 2))
 
                 site.add_bel(ram32[0], name=ram32[0].name)
                 site.add_bel(ram32[1], name=ram32[1].name)
@@ -1409,132 +1457,137 @@ def process_slice(top, s):
                 del lut_modes[lut]
                 del lut_modes[minus_one]
 
-        for priority, lut in zip([6, 5, 4, 3], 'ABCD'):
+        for priority, lut in zip([6, 5, 4, 3], "ABCD"):
             if lut not in lut_modes:
                 continue
 
-            if lut_modes[lut] == 'LUT':
+            if lut_modes[lut] == "LUT":
                 luts[lut] = create_lut(site, lut)
-            elif lut_modes[lut] == 'RAM64X1S':
-                ram64 = Bel('RAM64X1S', name='RAM64X1S_' + lut, priority=priority)
-                bel_name = f'{lut}6LUT'
+            elif lut_modes[lut] == "RAM64X1S":
+                ram64 = Bel("RAM64X1S", name="RAM64X1S_" + lut, priority=priority)
+                bel_name = f"{lut}6LUT"
                 ram64.set_bel(bel_name)
 
-                site.add_sink(ram64, 'WE', WE, ram64.bel, "WE", site_pips=we_site_pips)
-                site.add_sink(ram64, 'WCLK', "CLK", ram64.bel, "CLK", site_pips=clk_site_pips)
-                di_mux(site, ram64, 'D', lut, ram64.bel)
+                site.add_sink(ram64, "WE", WE, ram64.bel, "WE", site_pips=we_site_pips)
+                site.add_sink(ram64, "WCLK", "CLK", ram64.bel, "CLK", site_pips=clk_site_pips)
+                di_mux(site, ram64, "D", lut, ram64.bel)
 
                 for idx in range(6):
-                    site.add_sink(ram64, f'A{idx}', f'{lut}{idx + 1}', ram64.bel, f'A{idx + 1}')
+                    site.add_sink(ram64, f"A{idx}", f"{lut}{idx + 1}", ram64.bel, f"A{idx + 1}")
 
-                site.add_internal_source(ram64, 'O', lut + "O6", ram64.bel, "O6")
+                site.add_internal_source(ram64, "O", lut + "O6", ram64.bel, "O6")
 
-                ram64.add_physical_bel(create_rams64e(bel_name, 'SP'))
-                ram64.physical_net_names[ram64.bel, 'O6'] = 'O'
+                ram64.add_physical_bel(create_rams64e(bel_name, "SP"))
+                ram64.physical_net_names[ram64.bel, "O6"] = "O"
 
-                ram64.parameters['INIT'] = get_lut_hex_init(site, lut)
+                ram64.parameters["INIT"] = get_lut_hex_init(site, lut)
 
                 site.add_bel(ram64)
-            elif lut_modes[lut] == 'RAM32X1S':
+            elif lut_modes[lut] == "RAM32X1S":
                 ram32 = [
-                    Bel('RAM32X1S', name=f'RAM32X1S_{lut}_{idx}', priority=priority)
+                    Bel("RAM32X1S", name=f"RAM32X1S_{lut}_{idx}", priority=priority)
                     for idx in range(2)
                 ]
 
-                ram32[0].set_bel(f'{lut}6LUT')
-                ram32[1].set_bel(f'{lut}5LUT')
+                ram32[0].set_bel(f"{lut}6LUT")
+                ram32[1].set_bel(f"{lut}5LUT")
 
                 for idx in range(2):
-                    site.add_sink(ram32[idx], 'WE', WE, ram32[idx].bel, 'WE')
-                    site.add_sink(ram32[idx], 'WCLK', "CLK", ram32[idx].bel, 'CLK')
+                    site.add_sink(ram32[idx], "WE", WE, ram32[idx].bel, "WE")
+                    site.add_sink(ram32[idx], "WCLK", "CLK", ram32[idx].bel, "CLK")
                     for aidx in range(5):
-                        site.add_sink(ram32[idx], f'A{aidx}', f'{lut}{aidx + 1}', ram32[idx].bel,
-                                      f'A{aidx + 1}')
+                        site.add_sink(
+                            ram32[idx],
+                            f"A{aidx}",
+                            f"{lut}{aidx + 1}",
+                            ram32[idx].bel,
+                            f"A{aidx + 1}",
+                        )
 
-                site.add_sink(ram32[0], 'D', lut + "X", ram32[0].bel, 'DI2')
-                site.add_internal_source(ram32[0], 'O', lut + "O6", ram32[0].bel, 'O6')
+                site.add_sink(ram32[0], "D", lut + "X", ram32[0].bel, "DI2")
+                site.add_internal_source(ram32[0], "O", lut + "O6", ram32[0].bel, "O6")
 
-                di_mux(site, ram32[1], 'D', lut, ram32[1].bel)
-                site.add_internal_source(ram32[1], 'O', lut + "O5", ram32[1].bel, 'O5')
+                di_mux(site, ram32[1], "D", lut, ram32[1].bel)
+                site.add_internal_source(ram32[1], "O", lut + "O5", ram32[1].bel, "O5")
 
                 lut_init = get_lut_init(site, lut)
 
                 bits = lut_init.replace("64'b", "")
                 assert len(bits) == 64
-                ram32[0].parameters['INIT'] = make_hex_verilog_value(32, int(bits[:32], 2))
-                ram32[1].parameters['INIT'] = make_hex_verilog_value(32, int(bits[32:], 2))
+                ram32[0].parameters["INIT"] = make_hex_verilog_value(32, int(bits[:32], 2))
+                ram32[1].parameters["INIT"] = make_hex_verilog_value(32, int(bits[32:], 2))
 
                 site.add_bel(ram32[0])
                 site.add_bel(ram32[1])
             else:
                 assert False, lut_modes[lut]
 
-    need_f8 = site.has_feature('BFFMUX.F8') or site.has_feature('BOUTMUX.F8')
-    need_f7a = site.has_feature('AFFMUX.F7') or site.has_feature('AOUTMUX.F7')
-    need_f7b = site.has_feature('CFFMUX.F7') or site.has_feature('COUTMUX.F7')
+    need_f8 = site.has_feature("BFFMUX.F8") or site.has_feature("BOUTMUX.F8")
+    need_f7a = site.has_feature("AFFMUX.F7") or site.has_feature("AOUTMUX.F7")
+    need_f7b = site.has_feature("CFFMUX.F7") or site.has_feature("COUTMUX.F7")
 
     if need_f8:
         need_f7a = True
         need_f7b = True
 
     for mux in sorted(muxes):
-        if mux == 'F7AMUX':
+        if mux == "F7AMUX":
             if not need_f8 and not need_f7a:
                 continue
             else:
-                bel_type = 'MUXF7'
-                opin = 'O'
+                bel_type = "MUXF7"
+                opin = "O"
 
-            f7amux = Bel(bel_type, 'MUXF7A', priority=7)
-            f7amux.set_bel('F7AMUX')
+            f7amux = Bel(bel_type, "MUXF7A", priority=7)
+            f7amux.set_bel("F7AMUX")
 
-            site.connect_internal(f7amux, 'I0', 'BO6', f7amux.bel, '0')
-            site.connect_internal(f7amux, 'I1', 'AO6', f7amux.bel, '1')
-            site.add_sink(f7amux, 'S', 'AX', f7amux.bel, 'S0')
+            site.connect_internal(f7amux, "I0", "BO6", f7amux.bel, "0")
+            site.connect_internal(f7amux, "I1", "AO6", f7amux.bel, "1")
+            site.add_sink(f7amux, "S", "AX", f7amux.bel, "S0")
 
-            site.add_internal_source(f7amux, opin, 'F7AMUX_O', f7amux.bel, 'OUT')
+            site.add_internal_source(f7amux, opin, "F7AMUX_O", f7amux.bel, "OUT")
 
             site.add_bel(f7amux)
-        elif mux == 'F7BMUX':
+        elif mux == "F7BMUX":
             if not need_f8 and not need_f7b:
                 continue
             else:
-                bel_type = 'MUXF7'
-                opin = 'O'
+                bel_type = "MUXF7"
+                opin = "O"
 
-            f7bmux = Bel(bel_type, 'MUXF7B', priority=7)
-            f7bmux.set_bel('F7BMUX')
+            f7bmux = Bel(bel_type, "MUXF7B", priority=7)
+            f7bmux.set_bel("F7BMUX")
 
-            site.connect_internal(f7bmux, 'I0', 'DO6', f7bmux.bel, '0')
-            site.connect_internal(f7bmux, 'I1', 'CO6', f7bmux.bel, '1')
-            site.add_sink(f7bmux, 'S', 'CX', f7bmux.bel, 'S0')
+            site.connect_internal(f7bmux, "I0", "DO6", f7bmux.bel, "0")
+            site.connect_internal(f7bmux, "I1", "CO6", f7bmux.bel, "1")
+            site.add_sink(f7bmux, "S", "CX", f7bmux.bel, "S0")
 
-            site.add_internal_source(f7bmux, opin, 'F7BMUX_O', f7bmux.bel, 'OUT')
+            site.add_internal_source(f7bmux, opin, "F7BMUX_O", f7bmux.bel, "OUT")
 
             site.add_bel(f7bmux)
-        elif mux == 'F8MUX':
+        elif mux == "F8MUX":
             if not need_f8:
                 continue
             else:
-                bel_type = 'MUXF8'
-                opin = 'O'
+                bel_type = "MUXF8"
+                opin = "O"
 
             f8mux = Bel(bel_type, priority=7)
-            f8mux.set_bel('F8MUX')
+            f8mux.set_bel("F8MUX")
 
-            site.connect_internal(f8mux, 'I0', 'F7BMUX_O', f8mux.bel, '0')
-            site.connect_internal(f8mux, 'I1', 'F7AMUX_O', f8mux.bel, '1')
-            site.add_sink(f8mux, 'S', 'BX', f8mux.bel, 'S0')
+            site.connect_internal(f8mux, "I0", "F7BMUX_O", f8mux.bel, "0")
+            site.connect_internal(f8mux, "I1", "F7AMUX_O", f8mux.bel, "1")
+            site.add_sink(f8mux, "S", "BX", f8mux.bel, "S0")
 
-            site.add_internal_source(f8mux, opin, 'F8MUX_O', f8mux.bel, 'OUT')
+            site.add_internal_source(f8mux, opin, "F8MUX_O", f8mux.bel, "OUT")
 
             site.add_bel(f8mux)
         else:
             assert False, mux
 
     can_have_carry4 = True
-    for lut in 'ABCD':
-        if site.has_feature(lut + 'O6') or site.has_feature(lut + 'LUT.RAM'):
+    for lut in "ABCD":
+        if site.has_feature(lut + "O6") or site.has_feature(lut + "LUT.RAM"):
             can_have_carry4 = False
             break
 
@@ -1542,275 +1595,258 @@ def process_slice(top, s):
         can_have_carry4 = False
 
     if can_have_carry4:
-        bel = Bel('CARRY4', priority=1)
-        bel.set_bel('CARRY4')
+        bel = Bel("CARRY4", priority=1)
+        bel.set_bel("CARRY4")
 
         for idx in range(4):
-            lut = chr(ord('A') + idx)
-            if site.has_feature(f'CARRY4.{lut}CY0'):
-                source = lut + 'O5'
-                site.connect_internal(bel=bel,
-                                      cell_pin=f'DI[{idx}]',
-                                      source=source,
-                                      bel_name=bel.bel,
-                                      bel_pin=f'DI{idx}',
-                                      site_pips=[('site_pip', f'{lut}CY0', 'O5')])
+            lut = chr(ord("A") + idx)
+            if site.has_feature(f"CARRY4.{lut}CY0"):
+                source = lut + "O5"
+                site.connect_internal(
+                    bel=bel,
+                    cell_pin=f"DI[{idx}]",
+                    source=source,
+                    bel_name=bel.bel,
+                    bel_pin=f"DI{idx}",
+                    site_pips=[("site_pip", f"{lut}CY0", "O5")],
+                )
             else:
-                site.add_sink(bel=bel,
-                              cell_pin=f'DI[{idx}]',
-                              sink_site_pin=lut + 'X',
-                              bel_name=bel.bel,
-                              bel_pin=f'DI{idx}',
-                              site_pips=[('site_pip', f'{lut}CY0', f'{lut}X')])
+                site.add_sink(
+                    bel=bel,
+                    cell_pin=f"DI[{idx}]",
+                    sink_site_pin=lut + "X",
+                    bel_name=bel.bel,
+                    bel_pin=f"DI{idx}",
+                    site_pips=[("site_pip", f"{lut}CY0", f"{lut}X")],
+                )
 
-            source = lut + 'O6'
+            source = lut + "O6"
 
-            site.connect_internal(bel, f'S[{idx}]', source, bel.bel, f'S{idx}')
+            site.connect_internal(bel, f"S[{idx}]", source, bel.bel, f"S{idx}")
 
-            site.add_internal_source(bel, f'O[{idx}]', lut + '_XOR', bel.bel, f'O{idx}')
+            site.add_internal_source(bel, f"O[{idx}]", lut + "_XOR", bel.bel, f"O{idx}")
 
-            co_pin = f'CO[{idx}]'
+            co_pin = f"CO[{idx}]"
 
-            site.add_internal_source(bel, co_pin, lut + '_CY', bel.bel, f'CO{idx}')
+            site.add_internal_source(bel, co_pin, lut + "_CY", bel.bel, f"CO{idx}")
             if idx == 3:
                 # Connects internal pin CO[3] to site pin COUT
-                site.add_output_from_internal('COUT', lut + '_CY', [('site_pip', 'COUTUSED', '0')])
+                site.add_output_from_internal("COUT", lut + "_CY", [("site_pip", "COUTUSED", "0")])
 
-        bel.map_bel_pin_to_cell_pin(bel_name=bel.bel, bel_pin='CIN', cell_pin='CI')
-        bel.map_bel_pin_to_cell_pin(bel_name=bel.bel, bel_pin='CYINIT', cell_pin='CYINIT')
+        bel.map_bel_pin_to_cell_pin(bel_name=bel.bel, bel_pin="CIN", cell_pin="CI")
+        bel.map_bel_pin_to_cell_pin(bel_name=bel.bel, bel_pin="CYINIT", cell_pin="CYINIT")
 
-        if site.has_feature('PRECYINIT.AX'):
-            site.add_sink(bel, 'CYINIT', 'AX', bel.bel, 'CYINIT', [('site_pip', 'PRECYINIT', 'AX')])
-            bel.connections['CI'] = 0
+        if site.has_feature("PRECYINIT.AX"):
+            site.add_sink(bel, "CYINIT", "AX", bel.bel, "CYINIT", [("site_pip", "PRECYINIT", "AX")])
+            bel.connections["CI"] = 0
 
-        elif site.has_feature('PRECYINIT.C0'):
-            site.connect_constant(bel=bel,
-                                  cell_pin='CYINIT',
-                                  bel_name=bel.bel,
-                                  bel_pin='CYINIT',
-                                  value=0,
-                                  source_bel='CYINITGND',
-                                  source_bel_pin='0',
-                                  site_pips=[
-                                      ('site_pip', 'PRECYINIT', '0'),
-                                  ])
-            bel.connections['CI'] = 0
+        elif site.has_feature("PRECYINIT.C0"):
+            site.connect_constant(
+                bel=bel,
+                cell_pin="CYINIT",
+                bel_name=bel.bel,
+                bel_pin="CYINIT",
+                value=0,
+                source_bel="CYINITGND",
+                source_bel_pin="0",
+                site_pips=[
+                    ("site_pip", "PRECYINIT", "0"),
+                ],
+            )
+            bel.connections["CI"] = 0
 
-        elif site.has_feature('PRECYINIT.C1'):
-            site.connect_constant(bel=bel,
-                                  cell_pin='CYINIT',
-                                  bel_name=bel.bel,
-                                  bel_pin='CYINIT',
-                                  value=1,
-                                  source_bel='CYINITVCC',
-                                  source_bel_pin='1',
-                                  site_pips=[
-                                      ('site_pip', 'PRECYINIT', '1'),
-                                  ])
-            bel.connections['CI'] = 0
+        elif site.has_feature("PRECYINIT.C1"):
+            site.connect_constant(
+                bel=bel,
+                cell_pin="CYINIT",
+                bel_name=bel.bel,
+                bel_pin="CYINIT",
+                value=1,
+                source_bel="CYINITVCC",
+                source_bel_pin="1",
+                site_pips=[
+                    ("site_pip", "PRECYINIT", "1"),
+                ],
+            )
+            bel.connections["CI"] = 0
 
-        elif site.has_feature('PRECYINIT.CIN'):
-            bel.connections['CYINIT'] = 0
-            site.add_sink(bel, 'CI', 'CIN', bel.bel, 'CIN')
+        elif site.has_feature("PRECYINIT.CIN"):
+            bel.connections["CYINIT"] = 0
+            site.add_sink(bel, "CI", "CIN", bel.bel, "CIN")
 
         else:
             assert False, site.features
 
-        site.add_bel(bel, name='CARRY4')
+        site.add_bel(bel, name="CARRY4")
 
     ff5_bels = {}
-    for lut in 'ABCD':
-        if site.has_feature(f'{lut}OUTMUX.{lut}5Q') or \
-                site.has_feature(f'{lut}5FFMUX.IN_A') or \
-                site.has_feature(f'{lut}5FFMUX.IN_B'):
+    for lut in "ABCD":
+        if (
+            site.has_feature(f"{lut}OUTMUX.{lut}5Q")
+            or site.has_feature(f"{lut}5FFMUX.IN_A")
+            or site.has_feature(f"{lut}5FFMUX.IN_B")
+        ):
             # 5FF in use, emit
             (name, clk, ce, sr), init = ff_bel(site, lut, ff5=True)
-            ff5 = Bel(name, f'{lut}5_{name}')
+            ff5 = Bel(name, f"{lut}5_{name}")
             ff5_bels[lut] = ff5
-            ff5.set_bel(lut + '5FF')
+            ff5.set_bel(lut + "5FF")
 
-            if site.has_feature(f'{lut}5FFMUX.IN_A'):
+            if site.has_feature(f"{lut}5FFMUX.IN_A"):
                 site.connect_internal(
                     ff5,
-                    'D',
-                    lut + 'O5',
+                    "D",
+                    lut + "O5",
                     ff5.bel,
-                    'D',
-                    site_pips=[('site_pip', f'{lut}5FFMUX', 'IN_A')],
+                    "D",
+                    site_pips=[("site_pip", f"{lut}5FFMUX", "IN_A")],
                 )
-            elif site.has_feature(f'{lut}5FFMUX.IN_B'):
+            elif site.has_feature(f"{lut}5FFMUX.IN_B"):
                 site.add_sink(
                     ff5,
-                    'D',
-                    lut + 'X',
+                    "D",
+                    lut + "X",
                     ff5.bel,
-                    'D',
-                    site_pips=[('site_pip', f'{lut}5FFMUX', 'IN_B')],
+                    "D",
+                    site_pips=[("site_pip", f"{lut}5FFMUX", "IN_B")],
                 )
 
-            site.add_sink(ff5, clk, "CLK", ff5.bel, 'CK', site_pips=clk_site_pips)
+            site.add_sink(ff5, clk, "CLK", ff5.bel, "CK", site_pips=clk_site_pips)
 
             connect_ce_sr(ff5, ce, sr)
 
-            site.add_internal_source(ff5, 'Q', lut + '5Q', ff5.bel, 'Q')
-            ff5.parameters['INIT'] = init
+            site.add_internal_source(ff5, "Q", lut + "5Q", ff5.bel, "Q")
+            ff5.parameters["INIT"] = init
 
-            if name in ['LDCE', 'LDPE']:
-                ff5.parameters['IS_G_INVERTED'] = int(not IS_C_INVERTED)
+            if name in ["LDCE", "LDPE"]:
+                ff5.parameters["IS_G_INVERTED"] = int(not IS_C_INVERTED)
             else:
-                ff5.parameters['IS_C_INVERTED'] = IS_C_INVERTED
+                ff5.parameters["IS_C_INVERTED"] = IS_C_INVERTED
 
             site.add_bel(ff5)
 
-    for lut in 'ABCD':
+    for lut in "ABCD":
         (name, clk, ce, sr), init = ff_bel(site, lut, ff5=False)
-        ff = Bel(name, f'{lut}_{name}')
-        ff.set_bel(lut + 'FF')
+        ff = Bel(name, f"{lut}_{name}")
+        ff.set_bel(lut + "FF")
 
-        if site.has_feature(f'{lut}FFMUX.{lut}X'):
-            site.add_sink(ff,
-                          'D',
-                          lut + 'X',
-                          ff.bel,
-                          'D',
-                          site_pips=[('site_pip', f'{lut}FFMUX', f'{lut}X')])
+        if site.has_feature(f"{lut}FFMUX.{lut}X"):
+            site.add_sink(
+                ff, "D", lut + "X", ff.bel, "D", site_pips=[("site_pip", f"{lut}FFMUX", f"{lut}X")]
+            )
 
-        elif lut == 'A' and site.has_feature('AFFMUX.F7'):
-            site.connect_internal(ff,
-                                  'D',
-                                  'F7AMUX_O',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', 'AFFMUX', 'F7')])
+        elif lut == "A" and site.has_feature("AFFMUX.F7"):
+            site.connect_internal(
+                ff, "D", "F7AMUX_O", ff.bel, "D", site_pips=[("site_pip", "AFFMUX", "F7")]
+            )
 
-        elif lut == 'C' and site.has_feature('CFFMUX.F7'):
-            site.connect_internal(ff,
-                                  'D',
-                                  'F7BMUX_O',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', 'CFFMUX', 'F7')])
+        elif lut == "C" and site.has_feature("CFFMUX.F7"):
+            site.connect_internal(
+                ff, "D", "F7BMUX_O", ff.bel, "D", site_pips=[("site_pip", "CFFMUX", "F7")]
+            )
 
-        elif lut == 'B' and site.has_feature('BFFMUX.F8'):
-            site.connect_internal(ff,
-                                  'D',
-                                  'F8MUX_O',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', 'BFFMUX', 'F8')])
+        elif lut == "B" and site.has_feature("BFFMUX.F8"):
+            site.connect_internal(
+                ff, "D", "F8MUX_O", ff.bel, "D", site_pips=[("site_pip", "BFFMUX", "F8")]
+            )
 
-        elif lut == 'D' and site.has_feature('DFFMUX.MC31'):
-            site.connect_internal(ff,
-                                  'D',
-                                  'AMC31',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', 'DFFMUX', 'MC31')])
+        elif lut == "D" and site.has_feature("DFFMUX.MC31"):
+            site.connect_internal(
+                ff, "D", "AMC31", ff.bel, "D", site_pips=[("site_pip", "DFFMUX", "MC31")]
+            )
 
-        elif site.has_feature(f'{lut}FFMUX.O5'):
-            site.connect_internal(ff,
-                                  'D',
-                                  lut + 'O5',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', f'{lut}FFMUX', 'O5')])
+        elif site.has_feature(f"{lut}FFMUX.O5"):
+            site.connect_internal(
+                ff, "D", lut + "O5", ff.bel, "D", site_pips=[("site_pip", f"{lut}FFMUX", "O5")]
+            )
 
-        elif site.has_feature(f'{lut}FFMUX.O6'):
-            site.connect_internal(ff,
-                                  'D',
-                                  lut + 'O6',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', f'{lut}FFMUX', 'O6')])
+        elif site.has_feature(f"{lut}FFMUX.O6"):
+            site.connect_internal(
+                ff, "D", lut + "O6", ff.bel, "D", site_pips=[("site_pip", f"{lut}FFMUX", "O6")]
+            )
 
-        elif site.has_feature(f'{lut}FFMUX.CY'):
+        elif site.has_feature(f"{lut}FFMUX.CY"):
             assert can_have_carry4
-            site.connect_internal(ff,
-                                  'D',
-                                  lut + '_CY',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', f'{lut}FFMUX', 'CY')])
+            site.connect_internal(
+                ff, "D", lut + "_CY", ff.bel, "D", site_pips=[("site_pip", f"{lut}FFMUX", "CY")]
+            )
 
-        elif site.has_feature(f'{lut}FFMUX.XOR'):
+        elif site.has_feature(f"{lut}FFMUX.XOR"):
             assert can_have_carry4
-            site.connect_internal(ff,
-                                  'D',
-                                  lut + '_XOR',
-                                  ff.bel,
-                                  'D',
-                                  site_pips=[('site_pip', f'{lut}FFMUX', 'XOR')])
+            site.connect_internal(
+                ff, "D", lut + "_XOR", ff.bel, "D", site_pips=[("site_pip", f"{lut}FFMUX", "XOR")]
+            )
         else:
             continue
 
-        site.add_source(ff, 'Q', lut + 'Q', ff.bel, 'Q')
-        site.add_sink(ff, clk, "CLK", ff.bel, 'CK', site_pips=clk_site_pips)
+        site.add_source(ff, "Q", lut + "Q", ff.bel, "Q")
+        site.add_sink(ff, clk, "CLK", ff.bel, "CK", site_pips=clk_site_pips)
 
         connect_ce_sr(ff, ce, sr)
 
-        ff.parameters['INIT'] = init
+        ff.parameters["INIT"] = init
 
-        if name in ['LDCE', 'LDPE']:
-            ff.parameters['IS_G_INVERTED'] = int(not IS_C_INVERTED)
+        if name in ["LDCE", "LDPE"]:
+            ff.parameters["IS_G_INVERTED"] = int(not IS_C_INVERTED)
         else:
-            ff.parameters['IS_C_INVERTED'] = IS_C_INVERTED
+            ff.parameters["IS_C_INVERTED"] = IS_C_INVERTED
 
         site.add_bel(ff)
 
-    for lut in 'ABCD':
-        if lut + 'O6' in site.internal_sources:
-            site.add_output_from_internal(lut,
-                                          lut + 'O6',
-                                          site_pips=[('site_pip', f'{lut}USED', '0')])
+    for lut in "ABCD":
+        if lut + "O6" in site.internal_sources:
+            site.add_output_from_internal(
+                lut, lut + "O6", site_pips=[("site_pip", f"{lut}USED", "0")]
+            )
 
-    for lut in 'ABCD':
-        output_wire = lut + 'MUX'
-        if site.has_feature(f'{lut}OUTMUX.{lut}5Q'):
-            site.add_output_from_internal(output_wire,
-                                          lut + '5Q',
-                                          site_pips=[('site_pip', f'{lut}OUTMUX', f'{lut}5Q')])
+    for lut in "ABCD":
+        output_wire = lut + "MUX"
+        if site.has_feature(f"{lut}OUTMUX.{lut}5Q"):
+            site.add_output_from_internal(
+                output_wire, lut + "5Q", site_pips=[("site_pip", f"{lut}OUTMUX", f"{lut}5Q")]
+            )
 
-        elif lut == 'A' and site.has_feature('AOUTMUX.F7'):
-            site.add_output_from_internal(output_wire,
-                                          'F7AMUX_O',
-                                          site_pips=[('site_pip', 'AOUTMUX', 'F7')])
+        elif lut == "A" and site.has_feature("AOUTMUX.F7"):
+            site.add_output_from_internal(
+                output_wire, "F7AMUX_O", site_pips=[("site_pip", "AOUTMUX", "F7")]
+            )
 
-        elif lut == 'C' and site.has_feature('COUTMUX.F7'):
-            site.add_output_from_internal(output_wire,
-                                          'F7BMUX_O',
-                                          site_pips=[('site_pip', 'COUTMUX', 'F7')])
+        elif lut == "C" and site.has_feature("COUTMUX.F7"):
+            site.add_output_from_internal(
+                output_wire, "F7BMUX_O", site_pips=[("site_pip", "COUTMUX", "F7")]
+            )
 
-        elif lut == 'B' and site.has_feature('BOUTMUX.F8'):
-            site.add_output_from_internal(output_wire,
-                                          'F8MUX_O',
-                                          site_pips=[('site_pip', 'BOUTMUX', 'F8')])
+        elif lut == "B" and site.has_feature("BOUTMUX.F8"):
+            site.add_output_from_internal(
+                output_wire, "F8MUX_O", site_pips=[("site_pip", "BOUTMUX", "F8")]
+            )
 
-        elif site.has_feature(f'{lut}OUTMUX.O5'):
-            site.add_output_from_internal(output_wire,
-                                          lut + 'O5',
-                                          site_pips=[('site_pip', f'{lut}OUTMUX', 'O5')])
+        elif site.has_feature(f"{lut}OUTMUX.O5"):
+            site.add_output_from_internal(
+                output_wire, lut + "O5", site_pips=[("site_pip", f"{lut}OUTMUX", "O5")]
+            )
 
-        elif site.has_feature(f'{lut}OUTMUX.O6'):
+        elif site.has_feature(f"{lut}OUTMUX.O6"):
             # Note: There is a dedicated O6 output.  Fixed routing requires
             # treating xMUX.O6 as a routing connection.
             site.add_output_from_output(output_wire, lut)
 
-        elif site.has_feature(f'{lut}OUTMUX.CY'):
+        elif site.has_feature(f"{lut}OUTMUX.CY"):
             assert can_have_carry4
-            site.add_output_from_internal(output_wire,
-                                          lut + '_CY',
-                                          site_pips=[('site_pip', f'{lut}OUTMUX', 'CY')])
+            site.add_output_from_internal(
+                output_wire, lut + "_CY", site_pips=[("site_pip", f"{lut}OUTMUX", "CY")]
+            )
 
-        elif site.has_feature(f'{lut}OUTMUX.XOR'):
+        elif site.has_feature(f"{lut}OUTMUX.XOR"):
             assert can_have_carry4
-            site.add_output_from_internal(output_wire,
-                                          lut + '_XOR',
-                                          site_pips=[('site_pip', f'{lut}OUTMUX', 'XOR')])
+            site.add_output_from_internal(
+                output_wire, lut + "_XOR", site_pips=[("site_pip", f"{lut}OUTMUX", "XOR")]
+            )
         else:
             continue
 
-    if site.has_feature('DOUTMUX.MC31'):
-        site.add_output_from_internal('DMUX', 'AMC31', site_pips=[('site_pip', 'DOUTMUX', 'MC31')])
+    if site.has_feature("DOUTMUX.MC31"):
+        site.add_output_from_internal("DMUX", "AMC31", site_pips=[("site_pip", "DOUTMUX", "MC31")])
 
     site.set_post_route_cleanup_function(cleanup_slice)
     top.add_site(site)
@@ -1818,14 +1854,14 @@ def process_slice(top, s):
 
 def process_clb(conn, top, tile_name, features):
     slices = {
-        '0': [],
-        '1': [],
+        "0": [],
+        "1": [],
     }
 
     for f in features:
-        parts = f.feature.split('.')
+        parts = f.feature.split(".")
 
-        if not parts[1].startswith('SLICE'):
+        if not parts[1].startswith("SLICE"):
             continue
 
         slices[parts[1][-1]].append(f)

@@ -1,10 +1,10 @@
 """
 Utils to verify the connection database confirms with code assumptions.
 """
+
 import json
 import sqlite3
 import subprocess
-
 from pathlib import Path
 
 DB_HASHES_FILE = Path(__file__).parent / "db_hashes.json"
@@ -13,6 +13,7 @@ SHA256_EXEC = "sha256sum"
 
 class IncompatibleDatabase(Exception):
     """Raised when the database is incompatible with f2b code assumptions."""
+
     pass
 
 
@@ -26,7 +27,7 @@ def verify_db(db_path, conn):
 
     Current assumptions:
     Mandatory:
-    All pkeys are between the range of 1 and 2^31-1 (inclusive). 
+    All pkeys are between the range of 1 and 2^31-1 (inclusive).
         - Const nets are represented by -1 and -2.
         - Zero is a falsey value, and I've not verified that conditionals explicity check for None.
         - To save memory, pkeys are loaded as 32-bit array integers instead of python's 64-bit ints.
@@ -61,7 +62,7 @@ def verify_pkeys(cursor):
     """
     Make sure pkeys are compatible with fasm2bels assumptions.
 
-    The code assumes non-negative pkeys, pkey != 0, and pkey values can be 
+    The code assumes non-negative pkeys, pkey != 0, and pkey values can be
     represented in a 32 bit integer. However, sqlite can behave otherwise.
 
     Raises IncompatibleDatabase Exception if any check fails.

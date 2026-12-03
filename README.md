@@ -15,10 +15,18 @@ the bitstream the FASM file would generate.
 
 Installing
 ----------
+Prerequisites:
+ - capnproto
+ - AMD Vivado (executable in PATH or environment variable VIVADO_PATH set)
 
-After cloning this repo, run the following commands:
- - `make env` - this should work with many versions of python3 and above.
- - `make build`
+Optional Prerequisites (installed by fasm2bels if non existent)
+ - uv
+ - capnpc-java
+ - FPGA interchange schema files (existing files found by INTERCHANGE_SCHEMA_PATH environment variable)
+ - yosys (for testing)
+
+After cloning this repo, running `make` will do everything required to setup fasm2bels, including 
+downloading and setting up any missing optional prerequisites.
 
 Running tests
 -------------
@@ -26,24 +34,14 @@ Running tests
 There are a set of tests to prevent regression and verify that all the functionalities
 of fasm2bels correctly work.
 
-Before running the test, export the following environmental variables to have a properly
-working interchange files generation step:
-
-```
-export CAPNP_PATH=$(pwd)/third_party/capnproto-java/compiler/src/main/schema/
-export INTERCHANGE_SCHEMA_PATH=$(pwd)/third_party/fpga-interchange-schema/interchange
-```
-
-Once the environment is ready, run the python tests:
-
- - `make test-py` - It takes a few minutes to run all the tests (22).
+ - `make test-py` - It takes a few minutes to run all the tests (24).
 
  An `OK` should appear at the bottom of the terminal run if successful.
 
 Invoking
 --------
 
-`python3 -mfasm2bels <options> <verilog> <tcl>`
+`uv run -mfasm2bels <options> <verilog> <tcl>`
 
 Required arguments are:
  - `--connection_database` - Path to connection database for part
@@ -57,7 +55,7 @@ The first time you run it you will not have a connection database for the part. 
 
 Here is an example run of the process:
 ```
-python3 -mfasm2bels --connection_database mydb \
+uv run -mfasm2bels --connection_database mydb \
                       --db_root ~/prjxray/database/artix7 \
                       --part xc7a35tcpg236-1 \
                       --fasm_file file_name.fasm \

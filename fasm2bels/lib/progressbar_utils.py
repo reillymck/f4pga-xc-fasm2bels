@@ -17,15 +17,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import progressbar as bar
 import sys
+
+import progressbar as bar
 
 
 def disable_widgets_if_not_interactive(kwargs):
     if not (sys.stdout.isatty() and sys.stderr.isatty()):
         # Disable all widgets if non-interactive
-        print('No progressbar disabled because non-interactive terminal.')
-        kwargs['widgets'] = []
+        print("No progressbar disabled because non-interactive terminal.")
+        kwargs["widgets"] = []
 
 
 def progressbar(*args, **kwargs):

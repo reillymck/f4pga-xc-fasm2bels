@@ -19,14 +19,15 @@
 """
 Different ways to represent connections between verilog primitives.
 """
+
 from collections import defaultdict
 
 from ..utils import merge_exclusive_dicts
 
 
 class ConnectionModel(object):
-    """ 
-    Parent class for Constant, Wire, Bus and NoConnect objects to represent a 
+    """
+    Parent class for Constant, Wire, Bus and NoConnect objects to represent a
     small interface for Verilog module instance connection descriptions.
 
     Has global NET_RENAME_MAP : map of str to str
@@ -36,7 +37,8 @@ class ConnectionModel(object):
     Has global CONSTANT_NETS : Map of 0/1 to net names for constants nets
     (e.g. {0: "<const0>", 1: "<const1>"}).
     """
-    __slots__ = ('bus_width', )
+
+    __slots__ = ("bus_width",)
 
     NET_RENAME_MAP = {}
     CONSTANT_NETS = {}
@@ -45,15 +47,15 @@ class ConnectionModel(object):
         self.bus_width = bus_width  # width of the bus if a bussed port, otherwise None.
 
     def __str__(self):
-        """ Returns the verilog string representing this models connection"""
-        return ''
+        """Returns the verilog string representing this models connection"""
+        return ""
 
     def __repr__(self):
-        return 'NoConnect()'
+        return "NoConnect()"
 
     def __iter__(self):
         """
-        Iterates over wires present on this object. Empry iterable for 
+        Iterates over wires present on this object. Empry iterable for
         NoConnect and Constant objects.
 
         Yields
@@ -67,7 +69,7 @@ class ConnectionModel(object):
         yield from ()
 
     def output_interchange(self, parent_cell, instance_name, port, idx=None):
-        """ Output interchange format for connection.
+        """Output interchange format for connection.
 
         parent_cell : Cell python object
             Cell that contains this connection.
@@ -86,9 +88,9 @@ class ConnectionModel(object):
 
 
 class Constant(ConnectionModel):
-    """ Represents a boolean constant, e.g. 1'b0 or 1'b1. """
+    """Represents a boolean constant, e.g. 1'b0 or 1'b1."""
 
-    __slots__ = ('value', )
+    __slots__ = ("value",)
 
     def __init__(self, value):
         super().__init__()
@@ -107,9 +109,9 @@ class Constant(ConnectionModel):
 
 
 class Wire(ConnectionModel):
-    """ Represents a single wire connection. """
+    """Represents a single wire connection."""
 
-    __slots__ = ('wire', )
+    __slots__ = ("wire",)
 
     def __init__(self, wire):
         super().__init__()
@@ -119,7 +121,7 @@ class Wire(ConnectionModel):
         return ConnectionModel.NET_RENAME_MAP.get(self.wire, self.wire)
 
     def __repr__(self):
-        return f'Wire({repr(self.wire)})'
+        return f"Wire({repr(self.wire)})"
 
     def __iter__(self):
         yield (None, self.wire)
@@ -135,7 +137,7 @@ class Wire(ConnectionModel):
 
 
 class Bus(ConnectionModel):
-    """ Represents a vector wire connection.
+    """Represents a vector wire connection.
 
     Arguments
     ---------
@@ -143,17 +145,17 @@ class Bus(ConnectionModel):
 
     """
 
-    __slots__ = ('wires', )
+    __slots__ = ("wires",)
 
     def __init__(self, wires):
         super().__init__(bus_width=len(wires))
         self.wires = wires
 
     def __str__(self):
-        return '{' + ', '.join(str(wire) for wire in reversed(self.wires)) + '}'
+        return "{" + ", ".join(str(wire) for wire in reversed(self.wires)) + "}"
 
     def __repr__(self):
-        return f'Bus({repr(self.wires)})'
+        return f"Bus({repr(self.wires)})"
 
     def __iter__(self):
         return ((idx, w[1]) for idx, wire in enumerate(self.wires) for w in wire)
@@ -164,15 +166,16 @@ class Bus(ConnectionModel):
 
 
 class NoConnect(ConnectionModel):
-    """ Represents an unconnected port. """
+    """Represents an unconnected port."""
+
     __slots__ = ()
 
     def __init__(self):
         super().__init__()
 
 
-class WireAssignsBimap():
-    """ Bidirectional map of sink wires to source wires modelling wires.
+class WireAssignsBimap:
+    """Bidirectional map of sink wires to source wires modelling wires.
 
     Provides methods to add and remove assignments to the bimap.
 
@@ -182,7 +185,7 @@ class WireAssignsBimap():
 
     """
 
-    __slots__ = ('sink_to_source_wires', 'source_to_sink_wires')
+    __slots__ = ("sink_to_source_wires", "source_to_sink_wires")
 
     def __init__(self):
         self.sink_to_source_wires = defaultdict(set)
@@ -205,18 +208,18 @@ class WireAssignsBimap():
         ValueError : If multiple sources are currently defined for
         this sink.
         """
-        return ((sink, src) for sink, (src, ) in self.sink_to_source_wires.items())
+        return ((sink, src) for sink, (src,) in self.sink_to_source_wires.items())
 
     def is_sink(self, wire):
-        """ Is the wire a sink wire? """
+        """Is the wire a sink wire?"""
         return wire in self.sink_to_source_wires
 
     def is_source(self, wire):
-        """ Is the wire a source wire? """
+        """Is the wire a source wire?"""
         return wire in self.source_to_sink_wires
 
     def get_source_for_sink(self, wire):
-        """ Get the root source for a specified sink.
+        """Get the root source for a specified sink.
 
         In the event that the source is also a sink, returns the source of
         that wire, repeated until the root is found.
@@ -229,15 +232,15 @@ class WireAssignsBimap():
         return wire
 
     def find_sources_from_sink(self, sink_wire):
-        """ Return a set of sources from the sink, empty if there are no sources. """
+        """Return a set of sources from the sink, empty if there are no sources."""
         return self.sink_to_source_wires[sink_wire]
 
     def find_sinks_from_source(self, source_wire):
-        """ Return a set of sinks from the source, empty if there are no sink. """
+        """Return a set of sinks from the source, empty if there are no sink."""
         return self.source_to_sink_wires[source_wire]
 
     def remove_source(self, source_wire):
-        """ Remove a source from the map.
+        """Remove a source from the map.
 
         Generates an AssertionError if the last source from a sink is removed.
 
@@ -255,7 +258,7 @@ class WireAssignsBimap():
         del self.source_to_sink_wires[source_wire]
 
     def remove_sink(self, sink_wire):
-        """ Remove a sink from the map. """
+        """Remove a sink from the map."""
         if sink_wire not in self.sink_to_source_wires:
             return
 
@@ -264,7 +267,7 @@ class WireAssignsBimap():
         del self.sink_to_source_wires[sink_wire]
 
     def merge_wire_assigns_dict(self, wire_assigns_dict):
-        """ Add additional wire assigns in the form of a sink to source list map. """
+        """Add additional wire assigns in the form of a sink to source list map."""
         merge_exclusive_dicts(self.sink_to_source_wires, wire_assigns_dict)
         for sink_wire, source_wires in wire_assigns_dict.items():
             for source_wire in source_wires:

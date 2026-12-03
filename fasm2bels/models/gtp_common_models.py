@@ -18,12 +18,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import re
-from .verilog.primitives import Bel, Site
+
 from .utils import add_bel_attributes, add_site_ports
+from .verilog.primitives import Bel, Site
 
 
 def get_gtp_common_site(db, grid, tile, site):
-    """ Return the prjxray.tile.Site object for the given GTP site. """
+    """Return the prjxray.tile.Site object for the given GTP site."""
     gridinfo = grid.gridinfo_at_tilename(tile)
     tile_type = db.get_tile_type(gridinfo.tile_type)
 
@@ -37,7 +38,7 @@ def get_gtp_common_site(db, grid, tile, site):
 
 
 def ibufds_y(site):
-    IBUFDS_RE = re.compile('IBUFDS_GTE2.*Y([0-9]+)')
+    IBUFDS_RE = re.compile("IBUFDS_GTE2.*Y([0-9]+)")
 
     m = IBUFDS_RE.fullmatch(site)
     assert m is not None, site
@@ -72,13 +73,14 @@ def process_gtp_common(conn, top, tile_name, features):
     site_name = "GTPE2_COMMON"
 
     # Filter only GTPE2_COMMON related features
-    gtp_common_features = [f for f in features if '{}.'.format(site_name) in f.feature]
+    gtp_common_features = [f for f in features if "{}.".format(site_name) in f.feature]
     if len(gtp_common_features) == 0:
         return
 
     # Create the site
-    gtp_site = Site(gtp_common_features,
-                    get_gtp_common_site(top.db, top.grid, tile=tile_name, site=site_name))
+    gtp_site = Site(
+        gtp_common_features, get_gtp_common_site(top.db, top.grid, tile=tile_name, site=site_name)
+    )
 
     # Create the GTPE2_COMMON bel and add its ports
     gtp = Bel(site_name)
@@ -113,7 +115,7 @@ def process_gtp_common(conn, top, tile_name, features):
     gtp_site.add_bel(gtp)
 
     for i in range(2):
-        generic_site = 'IBUFDS_GTE2_Y{}'.format(i)
+        generic_site = "IBUFDS_GTE2_Y{}".format(i)
 
         ibufds_features = [f for f in features if generic_site in f.feature]
 
@@ -124,8 +126,8 @@ def process_gtp_common(conn, top, tile_name, features):
         ibufds_site = Site(ibufds_features, site)
 
         # Create the IBUFDS_GTE2 bel and add its ports
-        ibufds = Bel('IBUFDS_GTE2')
-        ibufds.set_bel('IBUFDS_GTE2')
+        ibufds = Bel("IBUFDS_GTE2")
+        ibufds.set_bel("IBUFDS_GTE2")
 
         if ibufds_site.has_feature("CLKCM_CFG"):
             ibufds.parameters["CLKCM_CFG"] = '"TRUE"'

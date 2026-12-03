@@ -17,14 +17,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import os
-import datetime
 import argparse
+import datetime
+import os
 
 from prjxray.db import Database
 
-from fasm2bels.lib import progressbar_utils
 from fasm2bels.database.connection_database_cache import DatabaseCache
+from fasm2bels.lib import progressbar_utils
+
 """
 This file is used to create a basic form of the device database
 imported from the prjxray database.
@@ -36,10 +37,11 @@ of a given FASM file.
 
 
 def create_tables(conn):
-    """ Create connection database scheme. """
-    connection_database_sql_file = os.path.join(os.path.dirname(__file__),
-                                                "connection_database.sql")
-    with open(connection_database_sql_file, 'r') as f:
+    """Create connection database scheme."""
+    connection_database_sql_file = os.path.join(
+        os.path.dirname(__file__), "connection_database.sql"
+    )
+    with open(connection_database_sql_file, "r") as f:
         c = conn.cursor()
         c.executescript(f.read())
         conn.commit()
@@ -52,7 +54,7 @@ def import_site_type(db, write_cur, site_types, site_type_name):
     if site_type_name in site_types:
         return
 
-    write_cur.execute("INSERT INTO site_type(name) VALUES (?)", (site_type_name, ))
+    write_cur.execute("INSERT INTO site_type(name) VALUES (?)", (site_type_name,))
     site_types[site_type_name] = write_cur.lastrowid
 
     for site_pin in site_type.get_site_pins():
@@ -62,7 +64,9 @@ def import_site_type(db, write_cur, site_types, site_type_name):
             """
 INSERT INTO site_pin(name, site_type_pkey, direction)
 VALUES
-  (?, ?, ?)""", (pin_info.name, site_types[site_type_name], pin_info.direction.value))
+  (?, ?, ?)""",
+            (pin_info.name, site_types[site_type_name], pin_info.direction.value),
+        )
 
 
 def build_pss_object_mask(db, tile_type_name):
@@ -116,7 +120,7 @@ def import_tile_type(db, write_cur, tile_types, site_types, tile_type_name):
         masked_sites = []
         masked_wires = []
 
-    write_cur.execute("INSERT INTO tile_type(name) VALUES (?)", (tile_type_name, ))
+    write_cur.execute("INSERT INTO tile_type(name) VALUES (?)", (tile_type_name,))
     tile_types[tile_type_name] = write_cur.lastrowid
 
     wires = {}
@@ -128,11 +132,13 @@ def import_tile_type(db, write_cur, tile_types, site_types, tile_type_name):
             """
 INSERT INTO wire_in_tile(name, phy_tile_type_pkey, tile_type_pkey)
 VALUES
-  (?, ?, ?)""", (
+  (?, ?, ?)""",
+            (
                 wire,
                 tile_types[tile_type_name],
                 tile_types[tile_type_name],
-            ))
+            ),
+        )
         wires[wire] = write_cur.lastrowid
 
     for site in tile_type.get_sites():
@@ -155,7 +161,8 @@ def add_wire_to_site_relation(db, write_cur, tile_types, site_types, tile_type_n
 INSERT INTO site(name, x_coord, y_coord, site_type_pkey, tile_type_pkey)
 VALUES
   (?, ?, ?, ?, ?)""",
-            (site.name, site.x, site.y, site_types[site.type], tile_types[tile_type_name]))
+            (site.name, site.x, site.y, site_types[site.type], tile_types[tile_type_name]),
+        )
 
         site_pkey = write_cur.lastrowid
 
@@ -168,7 +175,9 @@ FROM
   site_pin
 WHERE
   name = ?
-  AND site_type_pkey = ?""", (site_pin.name, site_types[site.type]))
+  AND site_type_pkey = ?""",
+                (site_pin.name, site_types[site.type]),
+            )
             result = write_cur.fetchone()
             site_pin_pkey = result[0]
 
@@ -181,15 +190,18 @@ SET
   site_pin_pkey = ?
 WHERE
   name = ?
-  and tile_type_pkey = ?;""", (site_pkey, site_pin_pkey, site_pin.wire, tile_types[tile_type_name]))
+  and tile_type_pkey = ?;""",
+                (site_pkey, site_pin_pkey, site_pin.wire, tile_types[tile_type_name]),
+            )
 
 
 def build_tile_type_indicies(write_cur):
     write_cur.execute("CREATE INDEX site_pin_index ON site_pin(name, site_type_pkey);")
     write_cur.execute("CREATE INDEX wire_name_index ON wire_in_tile(name, tile_type_pkey);")
-    write_cur.execute('CREATE INDEX wire_name_phy_tile ON wire_in_tile(name, phy_tile_type_pkey);')
+    write_cur.execute("CREATE INDEX wire_name_phy_tile ON wire_in_tile(name, phy_tile_type_pkey);")
     write_cur.execute(
-        "CREATE INDEX wire_tile_site_index ON wire_in_tile(tile_type_pkey, site_pkey);")
+        "CREATE INDEX wire_tile_site_index ON wire_in_tile(tile_type_pkey, site_pkey);"
+    )
     write_cur.execute("CREATE INDEX wire_site_pin_index ON wire_in_tile(site_pin_pkey);")
     write_cur.execute("CREATE INDEX tile_type_index ON phy_tile(tile_type_pkey);")
 
@@ -226,12 +238,14 @@ def import_phy_grid(db, grid, conn):
         loc = grid.loc_of_tilename(tile)
         # tile: pkey name tile_type_pkey grid_x grid_y
         write_cur.execute(
-            "INSERT INTO phy_tile(name, tile_type_pkey, grid_x, grid_y) VALUES (?, ?, ?, ?)", (
+            "INSERT INTO phy_tile(name, tile_type_pkey, grid_x, grid_y) VALUES (?, ?, ?, ?)",
+            (
                 tile,
                 tile_types[gridinfo.tile_type],
                 loc.grid_x,
                 loc.grid_y,
-            ))
+            ),
+        )
         phy_tile_pkey = write_cur.lastrowid
 
         tile_type = db.get_tile_type(gridinfo.tile_type)
@@ -246,7 +260,8 @@ def import_phy_grid(db, grid, conn):
                 AND site.y_coord = ?
                 AND site.site_type_pkey = (SELECT pkey FROM site_type WHERE name = ?)
                 AND tile_type_pkey = ?;
-                """, (
+                """,
+                (
                     instance_site.name,
                     instance_site.x,
                     instance_site.y,
@@ -257,7 +272,8 @@ def import_phy_grid(db, grid, conn):
                     site.y,
                     site.type,
                     tile_types[gridinfo.tile_type],
-                ))
+                ),
+            )
 
     build_other_indicies(write_cur)
     write_cur.connection.commit()
@@ -276,21 +292,25 @@ def import_nodes(db, grid, conn):
         gridinfo = grid.gridinfo_at_tilename(tile)
         tile_type = db.get_tile_type(gridinfo.tile_type)
 
-        cur.execute("SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?;", (tile, ))
+        cur.execute("SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?;", (tile,))
         phy_tile_pkey, tile_type_pkey = cur.fetchone()
 
         for wire in tile_type.get_wires():
             # pkey node_pkey tile_pkey wire_in_tile_pkey
-            cur.execute("SELECT pkey FROM wire_in_tile WHERE name = ? and tile_type_pkey = ?",
-                        (wire, tile_type_pkey))
+            cur.execute(
+                "SELECT pkey FROM wire_in_tile WHERE name = ? and tile_type_pkey = ?",
+                (wire, tile_type_pkey),
+            )
 
             wire_in_tile_pkey = cur.fetchone()
             if wire_in_tile_pkey is None:
                 continue
             wire_in_tile_pkey = wire_in_tile_pkey[0]
 
-            write_cur.execute("INSERT INTO wire(phy_tile_pkey, wire_in_tile_pkey) VALUES (?, ?)",
-                              (phy_tile_pkey, wire_in_tile_pkey))
+            write_cur.execute(
+                "INSERT INTO wire(phy_tile_pkey, wire_in_tile_pkey) VALUES (?, ?)",
+                (phy_tile_pkey, wire_in_tile_pkey),
+            )
 
             assert (tile, wire) not in tile_wire_map
             wire_pkey = write_cur.lastrowid
@@ -309,10 +329,10 @@ def import_nodes(db, grid, conn):
         b_node = wires[b_pkey]
 
         if a_node is None:
-            a_node = set((a_pkey, ))
+            a_node = set((a_pkey,))
 
         if b_node is None:
-            b_node = set((b_pkey, ))
+            b_node = set((b_pkey,))
 
         if a_node is not b_node:
             a_node |= b_node
@@ -323,7 +343,7 @@ def import_nodes(db, grid, conn):
     nodes = {}
     for wire_pkey, node in wires.items():
         if node is None:
-            node = set((wire_pkey, ))
+            node = set((wire_pkey,))
 
         assert wire_pkey in node
 
@@ -341,7 +361,9 @@ def import_nodes(db, grid, conn):
             UPDATE wire
                 SET node_pkey = ?
                 WHERE pkey = ?
-            ;""", (node_pkey, wire_pkey))
+            ;""",
+                (node_pkey, wire_pkey),
+            )
 
     assert len(set(wires.keys()) ^ wires_assigned) == 0
 
@@ -431,13 +453,15 @@ def create_channels(db_root, part, connection_database):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db-root',
-                        required=True,
-                        help="Path to prjxray database for given FASM file part.")
-    parser.add_argument('--part', required=True, help="Name of part being targeted.")
-    parser.add_argument('--connection-database-output',
-                        required=True,
-                        help="Path to SQLite3 database for the given part.")
+    parser.add_argument(
+        "--db-root", required=True, help="Path to prjxray database for given FASM file part."
+    )
+    parser.add_argument("--part", required=True, help="Name of part being targeted.")
+    parser.add_argument(
+        "--connection-database-output",
+        required=True,
+        help="Path to SQLite3 database for the given part.",
+    )
 
     args = parser.parse_args()
 

@@ -17,8 +17,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog.primitives import Bel, Site
 from .utils import make_inverter_path
+from .verilog.primitives import Bel, Site
 
 # =============================================================================
 
@@ -37,34 +37,41 @@ def check_cascaded_inputs_usage(top, site, dsp_bel):
 
     dsp_in_use = all(
         top.find_source_from_sink(site, f"OPMODE[{i+4}]")
-        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == zmux_pcin_opmode[i]
-        for i in range(3))
+        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i])
+        == zmux_pcin_opmode[i]
+        for i in range(3)
+    )
 
     shift_pcin_opmode = [1, 0, 1]
 
     dsp_in_use = all(
         top.find_source_from_sink(site, f"OPMODE[{i+4}]")
-        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i]) == shift_pcin_opmode[i]
-        for i in range(3))
+        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-3 + i])
+        == shift_pcin_opmode[i]
+        for i in range(3)
+    )
 
     # Refer table 2-11 in ug479_7Series_DSP48E1 manual
     carryinsel_round_pcin_inf = [1, 0, 0]
 
     dsp_in_use = all(
         top.find_source_from_sink(site, f"CARRYINSEL[{i}]") == carryinsel_round_pcin_inf[i]
-        for i in range(3))
+        for i in range(3)
+    )
 
     carryinsel_round_pcin_zero = [1, 1, 0]
 
     dsp_in_use = all(
         top.find_source_from_sink(site, f"CARRYINSEL[{i}]") == carryinsel_round_pcin_zero[i]
-        for i in range(3))
+        for i in range(3)
+    )
 
     carryinsel_parallel_op = [0, 1, 0]
 
     dsp_in_use = all(
         top.find_source_from_sink(site, f"CARRYINSEL[{i}]") == carryinsel_parallel_op[i]
-        for i in range(3))
+        for i in range(3)
+    )
 
     # Refer table 2-9 in ug479_7Series_DSP48E1 manual
 
@@ -72,7 +79,10 @@ def check_cascaded_inputs_usage(top, site, dsp_bel):
 
     dsp_in_use = all(
         top.find_source_from_sink(site, f"OPMODE[{i}]")
-        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-7 + i]) == macc_opmode[i] for i in range(7))
+        ^ int(dsp_bel.parameters["IS_OPMODE_INVERTED"][-7 + i])
+        == macc_opmode[i]
+        for i in range(7)
+    )
     return dsp_in_use
 
 
@@ -100,7 +110,7 @@ def cleanup_dsp(top, site):
 
     for output, width in outputs:
         for idx in range(width):
-            if (top.wire_assigns.find_sinks_from_source(f"{output}[{idx}]") is not None):
+            if top.wire_assigns.find_sinks_from_source(f"{output}[{idx}]") is not None:
                 dsp_in_use = True
                 break
         if dsp_in_use:
@@ -125,7 +135,7 @@ def cleanup_dsp(top, site):
             else:
                 cur_Y = int(site.tile[-1])
             next_Y = str(cur_Y + 5)
-            next_tile = next_tile[:next_tile.find("Y") + 1] + next_Y
+            next_tile = next_tile[: next_tile.find("Y") + 1] + next_Y
             if site_obj.site.y == site.site.y + 1:
                 dsp_bel = site_obj.bel_map.get("DSP48E1")
                 if dsp_bel is not None:
@@ -175,30 +185,30 @@ def process_dsp48e1_site(top, features, set_features):
     bel.set_bel("DSP48E1")
 
     for input_wire in [
-            "CARRYCASCIN",
-            "CEA1",
-            "CEA2",
-            "CEAD",
-            "CEALUMODE",
-            "CEB1",
-            "CEB2",
-            "CEC",
-            "CECARRYIN",
-            "CECTRL",
-            "CED",
-            "CEINMODE",
-            "CEM",
-            "CEP",
-            "RSTA",
-            "RSTALLCARRYIN",
-            "RSTALUMODE",
-            "RSTB",
-            "RSTC",
-            "RSTCTRL",
-            "RSTD",
-            "RSTINMODE",
-            "RSTM",
-            "RSTP",
+        "CARRYCASCIN",
+        "CEA1",
+        "CEA2",
+        "CEAD",
+        "CEALUMODE",
+        "CEB1",
+        "CEB2",
+        "CEC",
+        "CECARRYIN",
+        "CECTRL",
+        "CED",
+        "CEINMODE",
+        "CEM",
+        "CEP",
+        "RSTA",
+        "RSTALLCARRYIN",
+        "RSTALUMODE",
+        "RSTB",
+        "RSTC",
+        "RSTCTRL",
+        "RSTD",
+        "RSTINMODE",
+        "RSTM",
+        "RSTP",
     ]:
         site.add_sink(
             bel=bel,
@@ -299,7 +309,8 @@ def process_dsp48e1_site(top, features, set_features):
 
     for wire in ["CARRYIN", "CLK"]:
         bel.parameters["IS_{}_INVERTED".format(wire)] = "1'b{}".format(
-            int(not "ZIS_{}_INVERTED".format(wire) in set_features))
+            int(not "ZIS_{}_INVERTED".format(wire) in set_features)
+        )
 
         site_pips = make_inverter_path(wire, bel.parameters["IS_{}_INVERTED".format(wire)])
 
@@ -440,8 +451,11 @@ def process_dsp48e1_site(top, features, set_features):
         bel.parameters[feat] = bus_feature_to_binary(site, feat_prefix + feat, width)
 
     feat_prefix += "Z"
-    inv_multi_bit_features = (("IS_ALUMODE_INVERTED", 4), ("IS_OPMODE_INVERTED", 7),
-                              ("IS_INMODE_INVERTED", 5))
+    inv_multi_bit_features = (
+        ("IS_ALUMODE_INVERTED", 4),
+        ("IS_OPMODE_INVERTED", 7),
+        ("IS_INMODE_INVERTED", 5),
+    )
     for feat, width in inv_multi_bit_features:
         bel.parameters[feat] = bus_feature_to_binary(site, feat_prefix + feat, width, invert=True)
 

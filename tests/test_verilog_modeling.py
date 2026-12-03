@@ -17,11 +17,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import unittest
-import fasm2bels.models.verilog.primitives
-import fasm2bels.models.utils
-from fasm2bels.models.verilog.connection_models import ConnectionModel, Wire, Constant, Bus, NoConnect
 import doctest
+import unittest
+
+import fasm2bels.models.utils
+import fasm2bels.models.verilog.primitives
+from fasm2bels.models.verilog.connection_models import (
+    Bus,
+    ConnectionModel,
+    Constant,
+    NoConnect,
+    Wire,
+)
 
 
 class TestVerilogModeling(unittest.TestCase):
@@ -31,18 +38,18 @@ class TestVerilogModeling(unittest.TestCase):
         self.assertEqual("1'b0", Constant(0).__str__())
         self.assertEqual("1'b1", Constant(1).__str__())
         self.assertEqual("{1'b0, 1'b1}", Bus([Constant(1), Constant(0)]).__str__())
-        self.assertEqual("{a, 1'b1}", Bus([Constant(1), Wire('a')]).__str__())
+        self.assertEqual("{a, 1'b1}", Bus([Constant(1), Wire("a")]).__str__())
         self.assertEqual("", NoConnect().__str__())
 
     def test_rename(self):
-        ConnectionModel.NET_RENAME_MAP = {'a': 'b'}
+        ConnectionModel.NET_RENAME_MAP = {"a": "b"}
         self.assertEqual("b", Wire("a").__str__())
-        self.assertEqual("{b, 1'b1}", Bus([Constant(1), Wire('a')]).__str__())
+        self.assertEqual("{b, 1'b1}", Bus([Constant(1), Wire("a")]).__str__())
 
     def test_iter_connections(self):
-        self.assertEqual(list(iter(Wire('a'))), [(None, "a")])
-        self.assertEqual(list(iter(Bus([Constant(1), Wire('a')]))), [(1, "a")])
-        self.assertEqual(list(iter(Bus([Wire('b'), Wire('a')]))), [(0, "b"), (1, "a")])
+        self.assertEqual(list(iter(Wire("a"))), [(None, "a")])
+        self.assertEqual(list(iter(Bus([Constant(1), Wire("a")]))), [(1, "a")])
+        self.assertEqual(list(iter(Bus([Wire("b"), Wire("a")]))), [(0, "b"), (1, "a")])
         self.assertEqual(list(iter(Constant(0))), [])
         self.assertEqual(list(iter(NoConnect())), [])
 

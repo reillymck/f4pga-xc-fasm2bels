@@ -23,7 +23,7 @@ import os
 
 
 def make_bus(wires):
-    """ Combine bus wires into a consecutive bus.
+    """Combine bus wires into a consecutive bus.
 
     Args:
         wires ([str]): Takes list of wire names.
@@ -47,11 +47,11 @@ def make_bus(wires):
     buses = {}
 
     for w in wires:
-        widx = w.rfind('[')
-        if widx != -1 and w[-1] == ']':
+        widx = w.rfind("[")
+        if widx != -1 and w[-1] == "]":
 
             bus = w[0:widx]
-            idx = int(w[widx + 1:-1])
+            idx = int(w[widx + 1 : -1])
 
             if bus not in buses:
                 buses[bus] = []
@@ -68,7 +68,7 @@ def make_bus(wires):
 
 
 def escape_verilog_name(name):
-    """ Transform net names into escaped id and bus selection (if any)
+    """Transform net names into escaped id and bus selection (if any)
 
     Args:
         name (str): Net name
@@ -89,12 +89,12 @@ def escape_verilog_name(name):
     ...     'test')
     '\\\\test '
     """
-    idx = name.rfind('[')
-    if idx != -1 and name[-1] == ']' and name[idx + 1:-1].find(':') == -1:
-        return '\\' + name[:idx] + ' ' + name[idx:]
+    idx = name.rfind("[")
+    if idx != -1 and name[-1] == "]" and name[idx + 1 : -1].find(":") == -1:
+        return "\\" + name[:idx] + " " + name[idx:]
 
     # Escape whole name
-    return '\\' + name + ' '
+    return "\\" + name + " "
 
 
 def unescape_verilog_name(name):
@@ -122,10 +122,10 @@ def unescape_verilog_name(name):
     >>> s2
     'test'
     """
-    if name[0] != '\\':
+    if name[0] != "\\":
         return name
 
-    parts = name[1:].rsplit(' ', 1)
+    parts = name[1:].rsplit(" ", 1)
     return parts[0] + parts[1]
 
 
@@ -199,33 +199,33 @@ def add_site_ports(db_root, site_name, site_obj, bel_obj, filter_ports=[]):
 
 
 def make_inverter_path(wire, inverted):
-    """ Create site pip path through an inverter. """
-    inv = f'{wire}INV'
+    """Create site pip path through an inverter."""
+    inv = f"{wire}INV"
     if inverted:
-        return [('site_pip', inv, f'{wire}_B'), ('inverter', inv)]
-    return [('site_pip', inv, wire)]
+        return [("site_pip", inv, f"{wire}_B"), ("inverter", inv)]
+    return [("site_pip", inv, wire)]
 
 
 @functools.lru_cache(maxsize=None)
 def make_site_pin_map(site_pins):
-    """ Create map of site pin names to tile wire names. """
+    """Create map of site pin names to tile wire names."""
     return {site_pin.name: site_pin.wire for site_pin in site_pins}
 
 
 def merge_exclusive_sets(set_a, set_b):
-    """ set_b into set_a after verifying that set_a and set_b are disjoint. """
-    assert set_a.isdisjoint(set_b), (set_a & set_b)
+    """set_b into set_a after verifying that set_a and set_b are disjoint."""
+    assert set_a.isdisjoint(set_b), set_a & set_b
     set_a |= set_b
 
 
 def merge_exclusive_dicts(dict_a, dict_b):
-    """ dict_b into dict_a after verifying that dict_a and dict_b have disjoint keys. """
+    """dict_b into dict_a after verifying that dict_a and dict_b have disjoint keys."""
     assert dict_a.keys().isdisjoint(dict_b.keys())
     dict_a.update(dict_b)
 
 
 def pin_to_wire_and_idx(pin):
-    """ Break pin name into wire name and vector index.
+    """Break pin name into wire name and vector index.
 
     Arguments
     ---------
@@ -247,9 +247,9 @@ def pin_to_wire_and_idx(pin):
     ('A', 1)
 
     """
-    idx = pin.rfind('[')
+    idx = pin.rfind("[")
     if idx == -1:
         return (pin, None)
     else:
-        assert pin[-1] == ']'
-        return (pin[:idx], int(pin[idx + 1:-1]))
+        assert pin[-1] == "]"
+        return (pin[:idx], int(pin[idx + 1 : -1]))

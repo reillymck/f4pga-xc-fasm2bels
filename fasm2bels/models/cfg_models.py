@@ -17,7 +17,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog.primitives import Site, Bel
+from .verilog.primitives import Bel, Site
 
 # =============================================================================
 
@@ -62,8 +62,12 @@ def cleanup_usr_access(top, site):
     if usr_bel is None:
         return
 
-    if any(s for source in site.sources for s in top.find_sinks_from_source(site, source)
-           if s not in (0, 1)):
+    if any(
+        s
+        for source in site.sources
+        for s in top.find_sinks_from_source(site, source)
+        if s not in (0, 1)
+    ):
         return
 
     top.remove_site(site)

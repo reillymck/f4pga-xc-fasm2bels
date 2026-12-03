@@ -20,8 +20,8 @@
 import math
 import re
 
-from .verilog.primitives import Bel, Site
 from .utils import make_inverter_path
+from .verilog.primitives import Bel, Site
 
 # (BEL property, fasm feature, is_feature_inverted, value_width)
 # Build as global so it isn't reconstructed for every BRAM site.
@@ -48,7 +48,8 @@ BRAM36_INIT_PARAMS = [
 for pidx in range(8):
     BRAM36_INIT_PARAMS.append((f"INITP_{pidx:02X}", [f"RAMB18_Y0.INITP_{pidx:02X}"], False, 256))
     BRAM36_INIT_PARAMS.append(
-        (f"INITP_{pidx + 8:02X}", [f"RAMB18_Y1.INITP_{pidx:02X}"], False, 256))
+        (f"INITP_{pidx + 8:02X}", [f"RAMB18_Y1.INITP_{pidx:02X}"], False, 256)
+    )
 
 for idx in range(0x40):
     BRAM36_INIT_PARAMS.append((f"INIT_{idx:02X}", [f"RAMB18_Y0.INIT_{idx:02X}"], False, 256))
@@ -67,7 +68,7 @@ def get_init(site, target_features, invert, width):
     invert (bool): Controls whether output value should be bit inverted.
     width (int): Bit width of INIT value.
 
-    Returns string f'{width}'h{value:0X}' 
+    Returns string f'{width}'h{value:0X}'
     """
 
     assert width % len(target_features) == 0, (width, len(target_features))
@@ -135,8 +136,14 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
     bram_y1 = bram_sites[1].bel_map.get("RAMB18E1")
     assert bram_y1 is not None
 
-    matching_wires = (("WEA", 4), ("WEBWE", 8), ("ADDRARDADDR", 14), ("ADDRATIEHIGH", 2),
-                      ("ADDRBWRADDR", 14), ("ADDRBTIEHIGH", 2))
+    matching_wires = (
+        ("WEA", 4),
+        ("WEBWE", 8),
+        ("ADDRARDADDR", 14),
+        ("ADDRATIEHIGH", 2),
+        ("ADDRBWRADDR", 14),
+        ("ADDRBTIEHIGH", 2),
+    )
 
     for wire_base, nwires in matching_wires:
         for idx in range(nwires):
@@ -149,29 +156,32 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
                 return False
 
     for param in [
-            "IS_CLKARDCLK_INVERTED",
-            "IS_CLKBWRCLK_INVERTED",
-            "IS_ENARDEN_INVERTED",
-            "IS_ENBWREN_INVERTED",
-            "IS_RSTRAMARSTRAM_INVERTED",
-            "IS_RSTRAMB_INVERTED",
-            "IS_RSTREGARSTREG_INVERTED",
-            "IS_RSTREGB_INVERTED",
-            "DOA_REG",
-            "DOB_REG",
-            "READ_WIDTH_A",
-            "READ_WIDTH_B",
-            "WRITE_WIDTH_A",
-            "WRITE_WIDTH_B",
-            "WRITE_MODE_A",
-            "WRITE_MODE_B",
-            # 'RSTREG_PRIORITY',
-            # 'RDADDR_COLLISION_HWCONFIG',
+        "IS_CLKARDCLK_INVERTED",
+        "IS_CLKBWRCLK_INVERTED",
+        "IS_ENARDEN_INVERTED",
+        "IS_ENBWREN_INVERTED",
+        "IS_RSTRAMARSTRAM_INVERTED",
+        "IS_RSTRAMB_INVERTED",
+        "IS_RSTREGARSTREG_INVERTED",
+        "IS_RSTREGB_INVERTED",
+        "DOA_REG",
+        "DOB_REG",
+        "READ_WIDTH_A",
+        "READ_WIDTH_B",
+        "WRITE_WIDTH_A",
+        "WRITE_WIDTH_B",
+        "WRITE_MODE_A",
+        "WRITE_MODE_B",
+        # 'RSTREG_PRIORITY',
+        # 'RDADDR_COLLISION_HWCONFIG',
     ]:
         if bram_y0.parameters[param] != bram_y1.parameters[param]:
             if verbose:
-                print("Cannot merge because parameter {}, {} != {}".format(
-                    param, bram_y0.parameters[param], bram_y1.parameters[param]))
+                print(
+                    "Cannot merge because parameter {}, {} != {}".format(
+                        param, bram_y0.parameters[param], bram_y1.parameters[param]
+                    )
+                )
             return False
 
     for rw in ["READ", "WRITE"]:
@@ -180,7 +190,7 @@ def eligible_for_merge(top, bram_sites, tile_features, verbose=True):
             bram36_feature = f"RAMB36.BRAM36_{feature}_1"
             y0_val = bram_y0.parameters[feature]
             y1_val = bram_y1.parameters[feature]
-            if (bram36_feature in tile_features or not (len(set((y0_val, y1_val, 4))) == 1)):
+            if bram36_feature in tile_features or not (len(set((y0_val, y1_val, 4))) == 1):
                 continue
 
             if verbose:
@@ -327,9 +337,9 @@ def clean_up_to_bram36(top, site):
 
     if bel.parameters["WRITE_WIDTH_B"] < 18:
         for idx in range(8):
-            assert top.find_source_from_sink(site,
-                                             "WEBWEL{}".format(idx)) == top.find_source_from_sink(
-                                                 site, "WEBWEU{}".format(idx))
+            assert top.find_source_from_sink(
+                site, "WEBWEL{}".format(idx)
+            ) == top.find_source_from_sink(site, "WEBWEU{}".format(idx))
             site.mask_sink(bel, "WEBWEU[{}]".format(idx))
 
         for idx in range(4):
@@ -349,9 +359,9 @@ def clean_up_to_bram36(top, site):
 
     else:
         for idx in range(8):
-            assert top.find_source_from_sink(site,
-                                             "WEBWEL{}".format(idx)) == top.find_source_from_sink(
-                                                 site, "WEBWEU{}".format(idx))
+            assert top.find_source_from_sink(
+                site, "WEBWEL{}".format(idx)
+            ) == top.find_source_from_sink(site, "WEBWEU{}".format(idx))
             site.mask_sink(bel, "WEBWEU[{}]".format(idx))
             bel.remap_bel_pin_to_cell_pin(
                 bel.bel,
@@ -386,31 +396,34 @@ def clean_up_to_bram36(top, site):
     site.mask_sink(bel, "REGCLKARDRCLK")
 
     for input_wire in [
-            "CLKARDCLK",
-            "CLKBWRCLK",
-            "ENARDEN",
-            "ENBWREN",
-            "REGCEAREGCE",
-            "REGCEB",
-            "RSTREGARSTREG",
-            "RSTRAMB",
-            "RSTREGB",
+        "CLKARDCLK",
+        "CLKBWRCLK",
+        "ENARDEN",
+        "ENBWREN",
+        "REGCEAREGCE",
+        "REGCEB",
+        "RSTREGARSTREG",
+        "RSTRAMB",
+        "RSTREGB",
     ]:
         assert top.find_source_from_sink(site, input_wire + "L") == top.find_source_from_sink(
-            site, input_wire + "U")
+            site, input_wire + "U"
+        )
         site.mask_sink(bel, input_wire + "U")
         bel.remap_bel_pin_to_cell_pin(bel.bel, input_wire + "U", input_wire)
 
     for input_wire in [
-            "REGCLKB",
-            "REGCLKARDRCLK",
+        "REGCLKB",
+        "REGCLKARDRCLK",
     ]:
         assert top.find_source_from_sink(site, input_wire + "L") == top.find_source_from_sink(
-            site, input_wire + "U")
+            site, input_wire + "U"
+        )
         site.mask_sink(bel, input_wire + "U")
 
     assert top.find_source_from_sink(site, "RSTRAMARSTRAMLRST") == top.find_source_from_sink(
-        site, "RSTRAMARSTRAMU")
+        site, "RSTRAMARSTRAMU"
+    )
 
     site.mask_sink(bel, "RSTRAMARSTRAMU")
     bel.remap_bel_pin_to_cell_pin(bel.bel, "RSTRAMARSTRAMU", "RSTRAMARSTRAM")
@@ -604,14 +617,14 @@ def process_bram_site(top, features, set_features):
      ZINV_REGCLKB = ZINV_REGCLKB
     """
     for wire in (
-            "CLKARDCLK",
-            "CLKBWRCLK",
-            "ENARDEN",
-            "ENBWREN",
-            "RSTRAMARSTRAM",
-            "RSTRAMB",
-            "RSTREGARSTREG",
-            "RSTREGB",
+        "CLKARDCLK",
+        "CLKBWRCLK",
+        "ENARDEN",
+        "ENBWREN",
+        "RSTRAMARSTRAM",
+        "RSTRAMB",
+        "RSTREGARSTREG",
+        "RSTREGB",
     ):
         inv_key = f"IS_{wire}_INVERTED"
         inv_val = int(not f"ZINV_{wire}" in set_features)
@@ -665,8 +678,8 @@ def process_bram_site(top, features, set_features):
         bel.parameters["WRITE_MODE_B"] = '"WRITE_FIRST"'
 
     for input_wire in [
-            "REGCEAREGCE",
-            "REGCEB",
+        "REGCEAREGCE",
+        "REGCEB",
     ]:
         wire_name = make_wire(input_wire)
         site.add_sink(
@@ -1053,17 +1066,18 @@ def process_bram36_site(top, features, set_features):
      ZINV_REGCLKB = ZINV_REGCLKB
     """
     for wire in (
-            "CLKARDCLK",
-            "CLKBWRCLK",
-            "ENARDEN",
-            "ENBWREN",
-            "RSTRAMARSTRAM",
-            "RSTRAMB",
-            "RSTREGARSTREG",
-            "RSTREGB",
+        "CLKARDCLK",
+        "CLKBWRCLK",
+        "ENARDEN",
+        "ENBWREN",
+        "RSTRAMARSTRAM",
+        "RSTRAMB",
+        "RSTREGARSTREG",
+        "RSTREGB",
     ):
         bel.parameters["IS_{}_INVERTED".format(wire)] = int(
-            not "RAMB18_Y0.ZINV_{}".format(wire) in set_features)
+            not "RAMB18_Y0.ZINV_{}".format(wire) in set_features
+        )
 
         for ul in "UL":
             site_pips = make_inverter_path(wire + ul, bel.parameters["IS_{}_INVERTED".format(wire)])
@@ -1089,8 +1103,8 @@ def process_bram36_site(top, features, set_features):
             )
 
     for wire in (
-            "REGCLKARDRCLK",
-            "REGCLKB",
+        "REGCLKARDRCLK",
+        "REGCLKB",
     ):
 
         for ul in "UL":
@@ -1112,8 +1126,8 @@ def process_bram36_site(top, features, set_features):
             )
 
     for input_wire in [
-            "REGCEAREGCE",
-            "REGCEB",
+        "REGCEAREGCE",
+        "REGCEB",
     ]:
         site.add_sink(bel, input_wire, input_wire + "L", bel.bel, input_wire + "L")
         site.add_sink(bel, input_wire + "U", input_wire + "U", bel.bel, input_wire + "U")
@@ -1361,7 +1375,8 @@ def process_bram(conn, top, tile, features):
         bram36_site = process_bram36_site(top, features, tile_features)
 
         sites[0].set_post_route_cleanup_function(
-            lambda top, site: clean_brams(top, sites, bram36_site, tile_features))
+            lambda top, site: clean_brams(top, sites, bram36_site, tile_features)
+        )
     else:
         for site in sites:
             if site is None:

@@ -18,7 +18,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import sqlite3
+
 from ..lib.progressbar_utils import ProgressBar
+
 """
 This is a database cache. Its a kind of proxy object for Python sqlite3 connection
 which operates on a memory copy of the database.
@@ -32,8 +34,14 @@ operations are then pefromed on this copy which yields in performance increase.
 
 class DatabaseCache(object):
 
-    __slots__ = ('file_name', 'read_only', 'bar', 'progress', 'memory_connection',
-                 'file_connection')
+    __slots__ = (
+        "file_name",
+        "read_only",
+        "bar",
+        "progress",
+        "memory_connection",
+        "file_connection",
+    )
 
     def __init__(self, file_name, read_only=False, progress=True):
 
@@ -85,9 +93,9 @@ class DatabaseCache(object):
 
             if self.progress:
                 print(f"Dumping database to '{self.file_name}'")
-                self.memory_connection.backup(self.file_connection,
-                                              pages=100,
-                                              progress=self._progress)
+                self.memory_connection.backup(
+                    self.file_connection, pages=100, progress=self._progress
+                )
 
                 self.bar.finish()
                 self.bar = None

@@ -16,7 +16,7 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-""" 
+"""
 Converts FASM out into BELs and nets.
 
 If given [--bit_file bitstream] argument, will convert bitstream to FASM first,
@@ -35,92 +35,101 @@ into Vivado is roughly:
 
 import argparse
 import csv
-from collections import defaultdict
 import gc
+import json
+import os
 import os.path
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import json
-import os
+from collections import defaultdict
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# pylint: disable=wrong-import-position
+__lazy_modules__ = ["resource"]
+if sys.platform == "linux":
+    import resource
 
 gc.disable()
 
 import fasm
 import fasm.output
-from fasm import SetFasmFeature
-from prjxray import fasm_disassembler
-from prjxray import bitstream
-from rr_graph.capnp import graph2 as capnp_graph2
 import prjxray.db
+from fasm import SetFasmFeature
+from prjxray import bitstream, fasm_disassembler
+from rr_graph.capnp import graph2 as capnp_graph2
 
-from .net_map import create_net_list
-
-from .models.verilog.primitives import Module
-from .models.cmt_models import process_cmt_upper_t, process_cmt_lower_b
+from .database.connection_database_cache import DatabaseCache
+from .database.connection_db_utils import (
+    get_named_tile_wires,
+    get_tile_type,
+    get_tile_wires,
+    init_utils,
+)
+from .database.create_channels import create_channels
+from .database.verify_db import verify_db
+from .lib import eblif, vpr_io_place
+from .lib.interchange import output_interchange
+from .lib.parse_pcf import parse_simple_pcf
+from .lib.parse_xdc import parse_simple_xdc
 from .models.bram_models import process_bram
 from .models.cfg_models import insert_usr_access
 from .models.clb_models import process_clb
-from .models.clk_models import process_hrow, process_bufg
-from .models.iob_models import process_iobs, ibufs_append_iostandard_params
-from .models.ioi_models import process_ioi
-from .models.hclk_ioi3_models import process_hclk_ioi3
-from .models.pss_models import maybe_insert_ps7
-from .models.gtp_common_models import process_gtp_common
-from .models.gtp_channel_models import process_gtp_channel
-from .models.pcie_models import process_pcie
+from .models.clk_models import process_bufg, process_hrow
+from .models.cmt_models import process_cmt_lower_b, process_cmt_upper_t
 from .models.dsp_models import process_dsp
+from .models.gtp_channel_models import process_gtp_channel
+from .models.gtp_common_models import process_gtp_common
+from .models.hclk_ioi3_models import process_hclk_ioi3
+from .models.iob_models import ibufs_append_iostandard_params, process_iobs
+from .models.ioi_models import process_ioi
+from .models.pcie_models import process_pcie
+from .models.pss_models import maybe_insert_ps7
+from .models.verilog.primitives import Module
+from .net_map import create_net_list
 
-from .database.create_channels import create_channels
-from .database.connection_database_cache import DatabaseCache
-from .database.connection_db_utils import (get_tile_type, init_utils, get_tile_wires,
-                                           get_named_tile_wires)
-from .database.verify_db import verify_db
-
-from .lib.parse_pcf import parse_simple_pcf
-from .lib.parse_xdc import parse_simple_xdc
-from .lib import eblif
-from .lib import vpr_io_place
-from .lib.interchange import output_interchange
+# pylint: enable=wrong-import-position
 
 CONSERVE_RAM = False
+
+if not {"INTERCHANGE_SCHEMA_PATH", "JAVA_SCHEMA"} <= os.environ.keys():
+    load_dotenv(Path(__file__).parent.parent / ".env.local")
 
 
 def interpreter(local=None):
     """Start an interactive Python interpreter with the given locals. UNIX ONLY"""
     import atexit
     import code
-    import os
+    from pathlib import Path
     import readline
     import rlcompleter
-    if local is None:
-        local = globals().copy()
-    else:
-        local.update(globals())
 
-    completer = rlcompleter.Completer(local)
+    namespace = globals().copy()
+    if local is not None:
+        namespace.update(local)
 
-    # Enable tab completion
-    # Define the history file path
-    history_file = os.path.join(os.path.expanduser("~"), ".python_history")
+    history_file = Path.home() / ".python_history"
 
-    # Read existing history if available
-    try:
-        readline.read_history_file(history_file)
-    except FileNotFoundError:
-        pass
+    # Load history safely across both GNU readline and macOS libedit
+    if history_file.exists():
+        for line in history_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not line.startswith("_HiStOrY_V2_"):
+                readline.add_history(line)
 
-    # Set the maximum number of lines in the history file
     readline.set_history_length(50)
+    atexit.register(readline.write_history_file, str(history_file))
 
-    # Register a function to write the history on exit
-    atexit.register(readline.write_history_file, history_file)
-
-    # Enable tab completion
+    completer = rlcompleter.Completer(namespace)
     readline.set_completer(completer.complete)
-    readline.parse_and_bind("tab: complete")
-    code.interact(local=local)
+    if getattr(readline, "backend", None) == "editline":
+        readline.parse_and_bind("bind ^I rl_complete")
+    else:
+        readline.parse_and_bind("tab: complete")
+
+    code.interact(local=namespace, local_exit=True)
 
 
 def null_process(conn, top, tile, tiles):
@@ -128,74 +137,73 @@ def null_process(conn, top, tile, tiles):
 
 
 PROCESS_TILE = {
-    'DSP_L': process_dsp,
-    'DSP_R': process_dsp,
-    'CLBLL_L': process_clb,
-    'CLBLL_R': process_clb,
-    'CLBLM_L': process_clb,
-    'CLBLM_R': process_clb,
-    'INT_L': null_process,
-    'INT_R': null_process,
-    'LIOB33': process_iobs,
-    'RIOB33': process_iobs,
-    'LIOB33_SING': process_iobs,
-    'RIOB33_SING': process_iobs,
-    'LIOI3': process_ioi,
-    'RIOI3': process_ioi,
-    'LIOI3_SING': process_ioi,
-    'RIOI3_SING': process_ioi,
-    'LIOI3_TBYTESRC': process_ioi,
-    'RIOI3_TBYTESRC': process_ioi,
-    'LIOI3_TBYTETERM': process_ioi,
-    'RIOI3_TBYTETERM': process_ioi,
-    'HCLK_L': null_process,
-    'HCLK_R': null_process,
-    'HCLK_L_BOT_UTURN': null_process,
-    'HCLK_R_BOT_UTURN': null_process,
-    'CLK_BUFG_REBUF': null_process,
-    'CLK_BUFG_BOT_R': process_bufg,
-    'CLK_BUFG_TOP_R': process_bufg,
-    'CLK_HROW_BOT_R': process_hrow,
-    'CLK_HROW_TOP_R': process_hrow,
-    'HCLK_CMT': null_process,
-    'HCLK_CMT_L': null_process,
-    'HCLK_IOI3': process_hclk_ioi3,
-    'BRAM_L': process_bram,
-    'BRAM_R': process_bram,
-    'CMT_TOP_R_UPPER_T': process_cmt_upper_t,
-    'CMT_TOP_L_UPPER_T': process_cmt_upper_t,
-    'CMT_TOP_R_LOWER_B': process_cmt_lower_b,
-    'CMT_TOP_L_LOWER_B': process_cmt_lower_b,
-    'CFG_CENTER_MID': null_process,
-    'GTP_COMMON': process_gtp_common,
-    'GTP_COMMON_MID_LEFT': process_gtp_common,
-    'GTP_COMMON_MID_RIGHT': process_gtp_common,
-    'GTP_CHANNEL_0': process_gtp_channel,
-    'GTP_CHANNEL_1': process_gtp_channel,
-    'GTP_CHANNEL_2': process_gtp_channel,
-    'GTP_CHANNEL_3': process_gtp_channel,
-    'GTP_CHANNEL_0_MID_LEFT': process_gtp_channel,
-    'GTP_CHANNEL_1_MID_LEFT': process_gtp_channel,
-    'GTP_CHANNEL_2_MID_LEFT': process_gtp_channel,
-    'GTP_CHANNEL_3_MID_LEFT': process_gtp_channel,
-    'GTP_CHANNEL_0_MID_RIGHT': process_gtp_channel,
-    'GTP_CHANNEL_1_MID_RIGHT': process_gtp_channel,
-    'GTP_CHANNEL_2_MID_RIGHT': process_gtp_channel,
-    'GTP_CHANNEL_3_MID_RIGHT': process_gtp_channel,
-    'GTP_INT_INTERFACE': null_process,
-    'GTP_INT_INTERFACE_L': null_process,
-    'GTP_INT_INTERFACE_R': null_process,
-    'GTP_INT_INTERFACE_R': null_process,
-    'INT_INTERFACE_L': null_process,
-    'INT_INTERFACE_R': null_process,
-    'IO_INT_INTERFACE_L': null_process,
-    'IO_INT_INTERFACE_R': null_process,
-    'PCIE_BOT': process_pcie,
+    "DSP_L": process_dsp,
+    "DSP_R": process_dsp,
+    "CLBLL_L": process_clb,
+    "CLBLL_R": process_clb,
+    "CLBLM_L": process_clb,
+    "CLBLM_R": process_clb,
+    "INT_L": null_process,
+    "INT_R": null_process,
+    "LIOB33": process_iobs,
+    "RIOB33": process_iobs,
+    "LIOB33_SING": process_iobs,
+    "RIOB33_SING": process_iobs,
+    "LIOI3": process_ioi,
+    "RIOI3": process_ioi,
+    "LIOI3_SING": process_ioi,
+    "RIOI3_SING": process_ioi,
+    "LIOI3_TBYTESRC": process_ioi,
+    "RIOI3_TBYTESRC": process_ioi,
+    "LIOI3_TBYTETERM": process_ioi,
+    "RIOI3_TBYTETERM": process_ioi,
+    "HCLK_L": null_process,
+    "HCLK_R": null_process,
+    "HCLK_L_BOT_UTURN": null_process,
+    "HCLK_R_BOT_UTURN": null_process,
+    "CLK_BUFG_REBUF": null_process,
+    "CLK_BUFG_BOT_R": process_bufg,
+    "CLK_BUFG_TOP_R": process_bufg,
+    "CLK_HROW_BOT_R": process_hrow,
+    "CLK_HROW_TOP_R": process_hrow,
+    "HCLK_CMT": null_process,
+    "HCLK_CMT_L": null_process,
+    "HCLK_IOI3": process_hclk_ioi3,
+    "BRAM_L": process_bram,
+    "BRAM_R": process_bram,
+    "CMT_TOP_R_UPPER_T": process_cmt_upper_t,
+    "CMT_TOP_L_UPPER_T": process_cmt_upper_t,
+    "CMT_TOP_R_LOWER_B": process_cmt_lower_b,
+    "CMT_TOP_L_LOWER_B": process_cmt_lower_b,
+    "CFG_CENTER_MID": null_process,
+    "GTP_COMMON": process_gtp_common,
+    "GTP_COMMON_MID_LEFT": process_gtp_common,
+    "GTP_COMMON_MID_RIGHT": process_gtp_common,
+    "GTP_CHANNEL_0": process_gtp_channel,
+    "GTP_CHANNEL_1": process_gtp_channel,
+    "GTP_CHANNEL_2": process_gtp_channel,
+    "GTP_CHANNEL_3": process_gtp_channel,
+    "GTP_CHANNEL_0_MID_LEFT": process_gtp_channel,
+    "GTP_CHANNEL_1_MID_LEFT": process_gtp_channel,
+    "GTP_CHANNEL_2_MID_LEFT": process_gtp_channel,
+    "GTP_CHANNEL_3_MID_LEFT": process_gtp_channel,
+    "GTP_CHANNEL_0_MID_RIGHT": process_gtp_channel,
+    "GTP_CHANNEL_1_MID_RIGHT": process_gtp_channel,
+    "GTP_CHANNEL_2_MID_RIGHT": process_gtp_channel,
+    "GTP_CHANNEL_3_MID_RIGHT": process_gtp_channel,
+    "GTP_INT_INTERFACE": null_process,
+    "GTP_INT_INTERFACE_L": null_process,
+    "GTP_INT_INTERFACE_R": null_process,
+    "INT_INTERFACE_L": null_process,
+    "INT_INTERFACE_R": null_process,
+    "IO_INT_INTERFACE_L": null_process,
+    "IO_INT_INTERFACE_R": null_process,
+    "PCIE_BOT": process_pcie,
 }
 
 
 def process_tile(top, tile, tile_features):
-    """ Process a tile emits BELs to module top. """
+    """Process a tile emits BELs to module top."""
     tile_type = get_tile_type(tile)
 
     PROCESS_TILE[tile_type](top.conn, top, tile, tile_features)
@@ -254,13 +262,15 @@ def process_set_feature(top, set_feature):
             wires.append(wire)
 
         # Return the modified PIP feature
-        feature = '.'.join(wires)
+        feature = ".".join(wires)
         parts = wires
-        set_feature = SetFasmFeature(feature=feature,
-                                     start=set_feature.start,
-                                     end=set_feature.end,
-                                     value=set_feature.value,
-                                     value_format=set_feature.value_format)
+        set_feature = SetFasmFeature(
+            feature=feature,
+            start=set_feature.start,
+            end=set_feature.end,
+            value=set_feature.value,
+            value_format=set_feature.value_format,
+        )
 
     if set_feature.value == 1:
         top.maybe_add_pip(set_feature.feature, parts)
@@ -269,23 +279,23 @@ def process_set_feature(top, set_feature):
 
 
 def find_io_standards(feature):
-    """ Scan given feature and return list of possible IOSTANDARDs. """
+    """Scan given feature and return list of possible IOSTANDARDs."""
 
-    if 'IOB' not in feature:
+    if "IOB" not in feature:
         return
 
-    for part in feature.split('.'):
-        if 'LVCMOS' in part or 'LVTTL' in part:
-            return part.split('_')
+    for part in feature.split("."):
+        if "LVCMOS" in part or "LVTTL" in part:
+            return part.split("_")
 
 
 def bit2fasm(db_root, db, grid, bit_file, fasm_file, bitread, part):
-    """ Convert bitstream to FASM file. """
-    part_yaml = os.path.join(db_root, part, 'part.yaml')
+    """Convert bitstream to FASM file."""
+    part_yaml = os.path.join(db_root, part, "part.yaml")
     with tempfile.NamedTemporaryFile() as f:
         bits_file = f.name
         subprocess.check_output(
-            f'{bitread} --part_file {part_yaml} -o {bits_file} -z -y {bit_file}', shell=True)
+            f"{bitread} --part_file {part_yaml} -o {bits_file} -z -y {bit_file}", shell=True)
 
         disassembler = fasm_disassembler.FasmDisassembler(db)
 
@@ -298,12 +308,12 @@ def bit2fasm(db_root, db, grid, bit_file, fasm_file, bitread, part):
         sort_key=grid.tile_key,
     )
 
-    with open(fasm_file, 'w') as f:
-        print(fasm.fasm_tuple_to_string(model, canonical=False), end='', file=f)
+    with open(fasm_file, "w") as f:
+        print(fasm.fasm_tuple_to_string(model, canonical=False), end="", file=f)
 
 
 def load_io_sites(db_root, part, pcf, xdc, eblif, top):
-    """ Load map of sites to signal names from pcf or eblif and part pin definitions.
+    """Load map of sites to signal names from pcf or eblif and part pin definitions.
 
     Args:
         db_root (str): Path to database root folder
@@ -343,11 +353,11 @@ def load_io_sites(db_root, part, pcf, xdc, eblif, top):
 
     site_to_signal = {}
 
-    with open(os.path.join(db_root, part, 'package_pins.csv')) as f:
+    with open(os.path.join(db_root, part, "package_pins.csv")) as f:
         for d in csv.DictReader(f):
-            if d['pin'] in pin_to_signal:
-                site_to_signal[d['site']] = pin_to_signal[d['pin']]
-                del pin_to_signal[d['pin']]
+            if d["pin"] in pin_to_signal:
+                site_to_signal[d["site"]] = pin_to_signal[d["pin"]]
+                del pin_to_signal[d["pin"]]
 
     assert len(pin_to_signal) == 0, pin_to_signal.keys()
 
@@ -356,7 +366,7 @@ def load_io_sites(db_root, part, pcf, xdc, eblif, top):
 
 def load_net_list(conn, vpr_capnp_schema_dir, rr_graph_file, route_file, vpr_grid_map):
     capnp_graph = capnp_graph2.Graph(
-        rr_graph_schema_fname=os.path.join(vpr_capnp_schema_dir, 'rr_graph_uxsdcxx.capnp'),
+        rr_graph_schema_fname=os.path.join(vpr_capnp_schema_dir, "rr_graph_uxsdcxx.capnp"),
         input_file_name=rr_graph_file,
         build_pin_edges=False,
         rebase_nodes=False,
@@ -377,72 +387,83 @@ def parse_args():
     "Parse the command line arguments and error check option combos."
     parser = argparse.ArgumentParser(prog="fasm2bels.py", description=__doc__)
     parser.add_argument(
-        '--connection_database',
+        "--connection_database",
         required=True,
-        help="Path to SQLite3 database for given FASM file part. (Created if it doesn't exist).")
-    parser.add_argument('--db_root',
+        help="Path to SQLite3 database for given FASM file part. (Created if it doesn't exist).",
+    )
+    parser.add_argument("--db_root",
                         required=True,
                         help="Path to prjxray database for given FASM file part.")
-    parser.add_argument('--fasm_file', help="FASM file to convert BELs and routes.", required=True)
-    parser.add_argument('--part', help="Name of part being targeted.", required=True)
+    parser.add_argument("--fasm_file", help="FASM file to convert BELs and routes.", required=True)
+    parser.add_argument("--part", help="Name of part being targeted.", required=True)
 
     behavior_group = parser.add_argument_group(
         "Behavior", "Fasm2bels behavioral options and default overrides")
-    behavior_group.add_argument('--allow_orphan_sinks',
-                                action='store_true',
+    behavior_group.add_argument("--allow_orphan_sinks",
+                                action="store_true",
                                 help="Allow sinks to have no connection.")
     behavior_group.add_argument(
-        '--prune-unconnected-ports',
-        action='store_true',
-        help="Prune top-level I/O ports that are not connected to any logic.")
-    behavior_group.add_argument('--allow-non-dedicated-clk-routes',
-                                action='store_true',
-                                help="Effectively sets CLOCK_DEDICATED_ROUTE to FALSE on all nets.")
+        "--prune-unconnected-ports",
+        action="store_true",
+        help="Prune top-level I/O ports that are not connected to any logic.",
+    )
     behavior_group.add_argument(
-        '--iostandard',
-        help="Change the default IOSTANDARD to use for IO buffers, if not provided in constraints.")
+        "--allow-non-dedicated-clk-routes",
+        action="store_true",
+        help="Effectively sets CLOCK_DEDICATED_ROUTE to FALSE on all nets.",
+    )
     behavior_group.add_argument(
-        '--drive',
+        "--iostandard",
+        help="Change the default IOSTANDARD to use for IO buffers, if not provided in constraints.",
+    )
+    behavior_group.add_argument(
+        "--drive",
         type=int,
-        help="Change the default DRIVE to use for IO buffers, if not provided in constraints.")
-    behavior_group.add_argument('--top', default="top", help="Root level module name. Default: top")
+        help="Change the default DRIVE to use for IO buffers, if not provided in constraints.",
+    )
+    behavior_group.add_argument("--top", default="top", help="Root level module name. Default: top")
 
     preprocessing_group = parser.add_argument_group(
         "Preprocessing",
-        "Preprocess the bitstream to generate fasm_file. If used, both args must be provided.")
-    preprocessing_group.add_argument('--bit_file', help="Bitstream file to convert to FASM.")
+        "Preprocess the bitstream to generate fasm_file. If used, both args must be provided.",
+    )
+    preprocessing_group.add_argument("--bit_file", help="Bitstream file to convert to FASM.")
     preprocessing_group.add_argument(
-        '--bitread', help="Path to bitread executable, required if --bit_file is provided.")
+        "--bitread", help="Path to bitread executable, required if --bit_file is provided.")
 
     xdc_group = parser.add_argument_group(
         "Hardware Constraints", "Design-specific hardware constraints to augment FASM processing.")
-    xdc_group.add_argument('--pcf', help="Mapping of top-level pins to pads, PCF format.")
-    xdc_group.add_argument('--input_xdc', help="Mapping of top-level pints to pads, XDC format.")
-    xdc_group.add_argument('--eblif', help="EBLIF file used to generate design")
+    xdc_group.add_argument("--pcf", help="Mapping of top-level pins to pads, PCF format.")
+    xdc_group.add_argument("--input_xdc", help="Mapping of top-level pints to pads, XDC format.")
+    xdc_group.add_argument("--eblif", help="EBLIF file used to generate design")
 
     vpr_group = parser.add_argument_group(
         "VPR",
-        "VPR routing information to map site wires to net names. If used, all args must be provided."
+        "VPR routing information to map site wires to net names. If used, all args must be provided.",
     )
-    vpr_group.add_argument('--route_file', help="VPR route output file.")
-    vpr_group.add_argument('--rr_graph', help="Real or virt xc7 graph")
-    vpr_group.add_argument('--vpr_capnp_schema_dir', help="VPR capnp schemas directory.")
-    vpr_group.add_argument('--vpr_grid_map', help="VPR grid to Canonical grid map")
+    vpr_group.add_argument("--route_file", help="VPR route output file.")
+    vpr_group.add_argument("--rr_graph", help="Real or virt xc7 graph")
+    vpr_group.add_argument("--vpr_capnp_schema_dir", help="VPR capnp schemas directory.")
+    vpr_group.add_argument("--vpr_grid_map", help="VPR grid to Canonical grid map")
 
     output_group = parser.add_argument_group("Output", "Output files generated by fasm2bels.")
-    output_group.add_argument('--verilog_file', help="Filename of output verilog file")
-    output_group.add_argument('--xdc_file', help="Filename of output xdc constraints file.")
+    output_group.add_argument("--verilog_file", help="Filename of output verilog file")
+    output_group.add_argument("--xdc_file", help="Filename of output xdc constraints file.")
 
     capnp_group = parser.add_argument_group(
         "Interchange",
-        "Interchange output files generated by fasm2bels. If used, all args must be provided.")
-    capnp_group.add_argument('--logical_netlist',
+        "Interchange output files generated by fasm2bels. If used, all args must be provided.",
+    )
+    capnp_group.add_argument("--logical_netlist",
                              help="Filename of output interchange logical netlist capnp.")
-    capnp_group.add_argument('--physical_netlist',
+    capnp_group.add_argument("--physical_netlist",
                              help="Filename of output interchange physical netlist capnp.")
-    capnp_group.add_argument('--interchange_xdc', help="Filename of output interchange XDC.")
-    capnp_group.add_argument('--interchange_capnp_schema_dir',
-                             help="Folder containing interchange capnp definitions.")
+    capnp_group.add_argument("--interchange_xdc", help="Filename of output interchange XDC.")
+    capnp_group.add_argument(
+        "--interchange_capnp_schema_dir",
+        help=
+        "Folder containing interchange capnp definitions. May be set via INTERCHANGE_SCHEMA_PATH environment variable.",
+        default=os.environ.get("INTERCHANGE_SCHEMA_PATH"))
 
     args = parser.parse_args()
 
@@ -464,8 +485,12 @@ def parse_args():
         parser.error(
             "Both verilog and xdc output desinations must be provided: --verilog_file, --xdc_file")
 
-    interchange = set((args.logical_netlist, args.physical_netlist, args.interchange_xdc,
-                       args.interchange_capnp_schema_dir))
+    interchange = set((
+        args.logical_netlist,
+        args.physical_netlist,
+        args.interchange_xdc,
+        args.interchange_capnp_schema_dir,
+    ))
     interchange -= set((None, ))
     if interchange and len(interchange) != 4:
         parser.error(
@@ -490,13 +515,11 @@ def collect():
 
 
 def check_memory_usage():
-    try:
-        import resource  # Not supported for Windows. Not mandatory to run f2b.
-    except ImportError:
+    if sys.platform != "linux":
         return
 
     multiplier = 1024 * 1024 if sys.platform == "linux" else 1024 * 1024 * 1024
-    peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / multiplier
+    peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / multiplier  # pylint: disable=possibly-used-before-assignment
 
     print(f"Peak memory used: {peak_gb:.3f} GB")
 
@@ -513,7 +536,7 @@ def main():
 
     if CONSERVE_RAM:
         # Use this instead of DatabaseCache if you're low on RAM
-        conn = sqlite3.connect(f'file:{args.connection_database}?mode=ro', uri=True)
+        conn = sqlite3.connect(f"file:{args.connection_database}?mode=ro", uri=True)
         conn.execute("PRAGMA cache_size = -65536")
     else:
         # DB Cached in RAM. 1.7G+ for xc7a200t, 3.3G+ for xc7k410t
@@ -537,9 +560,9 @@ def main():
 
     ####################### Known Hardware/Design Constraints #################
     top = Module(db, grid, conn, name=args.top)
-    with open(os.path.join(args.db_root, args.part, 'part.json')) as f:
+    with open(os.path.join(args.db_root, args.part, "part.json")) as f:
         part_data = json.load(f)
-        top.set_io_banks(part_data['iobanks'])
+        top.set_io_banks(part_data["iobanks"])
 
     top.set_default_iostandard(args.iostandard, args.drive)
 
@@ -558,19 +581,19 @@ def main():
     ####################### Known VPR Routing Information #####################
     if args.route_file:
         grid_map = defaultdict(list)
-        with open(args.vpr_grid_map, 'r') as csv_grid_map:
+        with open(args.vpr_grid_map, "r") as csv_grid_map:
             csv_reader = csv.DictReader(csv_grid_map)
             for row in csv_reader:
-                vpr_x = int(row['vpr_x'])
-                vpr_y = int(row['vpr_y'])
-                can_x = int(row['canon_x'])
-                can_y = int(row['canon_y'])
+                vpr_x = int(row["vpr_x"])
+                vpr_y = int(row["vpr_y"])
+                can_x = int(row["canon_x"])
+                can_y = int(row["canon_y"])
 
                 grid_map[(vpr_x, vpr_y)].append((can_x, can_y))
 
         wire_to_net_map = load_net_list(conn, args.vpr_capnp_schema_dir, args.rr_graph,
                                         args.route_file, grid_map)
-        top.set_net_map(wire_to_net_map)
+        top.wire_pkey_net_map = wire_to_net_map
         del csv_reader
 
     ####################### Begin Fasm2bels Processing ########################
@@ -593,10 +616,10 @@ def main():
     # USR_ACCESS is detectable by connections only, let the cleanup remove it
     insert_usr_access(top, db)
 
-    if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
+    if os.environ.get("FASM2BELS_PERFTEST", "0") == "1":
         info = get_named_tile_wires.cache_info()
         if info.misses:
-            hit_perc = (info.hits / (info.hits + info.misses) * 100)
+            hit_perc = info.hits / (info.hits + info.misses) * 100
             print(f"get_named_tile_wires hit %: {hit_perc:.2f}%. info: {info}")
 
     get_named_tile_wires.cache_clear()  # not used beyond this point
@@ -616,8 +639,8 @@ def main():
     else:  # Check if any got missed.
         missed = top.top_level_signal_nets - top.all_root
         if missed:
-            print("WARNING: The following top-level ports were not successfully connected to" \
-                 f" logic and will be excluded from the output files:\n{missed}")
+            print("WARNING: The following top-level ports were not successfully connected to"
+                  f" logic and will be excluded from the output files:\n{missed}")
 
     # IBUF IOSTANDARDS are checked here, after routing and pruning,
     # as we don't need to issue IOSTANDARD warnings/errors for
@@ -631,26 +654,33 @@ def main():
     top.finalize()
     if args.logical_netlist:  # Do this first to free up memory not needed for verilog/xdc output
         schema_dir = args.interchange_capnp_schema_dir
-        output_interchange(top, schema_dir, args.part, args.logical_netlist, args.physical_netlist,
-                           args.interchange_xdc)
+        output_interchange(
+            top,
+            schema_dir,
+            args.part,
+            args.logical_netlist,
+            args.physical_netlist,
+            args.interchange_xdc,
+        )
 
     if args.verilog_file:
-        with open(args.verilog_file, 'w') as f:
+        with open(args.verilog_file, "w") as f:
             f.writelines(top.output_verilog())
 
-        with open(args.xdc_file, 'w') as f:
+        with open(args.xdc_file, "w") as f:
             f.writelines(top.output_bel_locations())
             f.writelines(top.output_nets())
             f.writelines(top.output_disabled_drcs())
             f.writelines(top.output_extra_tcl())
 
-    from .database.connection_db_utils import get_wire_in_tile_pkey, get_tile_type_pkey
+    from .database.connection_db_utils import get_tile_type_pkey, get_wire_in_tile_pkey
+
     for func in (get_tile_wires, get_wire_in_tile_pkey, get_tile_type_pkey, get_named_tile_wires):
-        if 'cache_info' in dir(func):
-            if os.environ.get('FASM2BELS_PERFTEST', '0') == '1':
+        if "cache_info" in dir(func):
+            if os.environ.get("FASM2BELS_PERFTEST", "0") == "1":
                 info = func.cache_info()
                 if info.misses:
-                    hit_perc = (info.hits / (info.hits + info.misses) * 100)
+                    hit_perc = info.hits / (info.hits + info.misses) * 100
                     print(f"{func.__name__} hit %: {hit_perc:.2f}%. info: {info}")
             func.cache_clear()  # Free up memory so gc does not iterate it
 
@@ -659,6 +689,8 @@ def main():
     # assert collect_cnt < 100, f"Many objects collected, revisit strategy of disabling gc"
     # Garbage collection for this function, for a large design, can take 10 seconds.
     gc.enable()
+
+    db_cache.memory_connection.close()
 
 
 if __name__ == "__main__":

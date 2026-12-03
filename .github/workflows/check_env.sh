@@ -15,15 +15,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-YOSYS_DIR=$(which yosys)
-
-if [ "$(pwd)/env/conda/envs/f4pga_xc_fasm2bels/bin/yosys" != $YOSYS_DIR ]
-then
-    echo "ERROR: make env failed"
-    return 1
-fi
-
 set -e
+
+UV_PROJECT_ENVIRONMENT="$(pwd)/env" uv run --locked python -c "import prjxray, fasm2bels"
 
 echo
 echo "======================================="

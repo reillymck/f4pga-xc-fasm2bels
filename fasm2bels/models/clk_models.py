@@ -17,22 +17,23 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from collections import defaultdict
 import re
+from collections import defaultdict
 
-from .verilog.primitives import Bel, Site
+from fasm2bels.make_routes import ONE_NET, ZERO_NET, make_routes
+
 from .utils import make_inverter_path, make_site_pin_map
-from fasm2bels.make_routes import make_routes, ZERO_NET, ONE_NET
+from .verilog.primitives import Bel, Site
 
-BUFHCE_RE = re.compile('BUFHCE_X([0-9]+)Y([0-9]+)')
+BUFHCE_RE = re.compile("BUFHCE_X([0-9]+)Y([0-9]+)")
 
 
 def get_bufg_site(db, grid, tile, generic_site):
-    y = int(generic_site[generic_site.find('Y') + 1:])
-    if '_TOP_' in tile:
+    y = int(generic_site[generic_site.find("Y") + 1 :])
+    if "_TOP_" in tile:
         y += 16
 
-    site_name = f'BUFGCTRL_X0Y{y}'
+    site_name = f"BUFGCTRL_X0Y{y}"
 
     gridinfo = grid.gridinfo_at_tilename(tile)
 
@@ -71,9 +72,9 @@ def get_bufhce_site(db, grid, tile, generic_site):
 def process_bufg(conn, top, tile, features):
     bufgs = {}
     for f in features:
-        parts = f.feature.split('.')
+        parts = f.feature.split(".")
 
-        if parts[1] != 'BUFGCTRL':
+        if parts[1] != "BUFGCTRL":
             continue
 
         if parts[2] not in bufgs:
@@ -88,38 +89,40 @@ def process_bufg(conn, top, tile, features):
             if f.value == 0:
                 continue
 
-            parts = f.feature.split('.')
+            parts = f.feature.split(".")
 
-            set_features.add('.'.join(parts[3:]))
+            set_features.add(".".join(parts[3:]))
 
-        if 'IN_USE' not in set_features:
+        if "IN_USE" not in set_features:
             continue
 
-        bufg_site = get_bufg_site(top.db, top.grid, tile, features[0].feature.split('.')[2])
+        bufg_site = get_bufg_site(top.db, top.grid, tile, features[0].feature.split(".")[2])
         site = Site(features, site=bufg_site)
 
-        bel = Bel('BUFGCTRL')
-        bel.set_bel('BUFGCTRL')
-        bel.parameters['IS_IGNORE0_INVERTED'] = int('IS_IGNORE0_INVERTED' not in set_features)
-        bel.parameters['IS_IGNORE1_INVERTED'] = int('IS_IGNORE1_INVERTED' not in set_features)
-        bel.parameters['IS_CE0_INVERTED'] = int('ZINV_CE0' not in set_features)
-        bel.parameters['IS_CE1_INVERTED'] = int('ZINV_CE1' not in set_features)
-        bel.parameters['IS_S0_INVERTED'] = int('ZINV_S0' not in set_features)
-        bel.parameters['IS_S1_INVERTED'] = int('ZINV_S1' not in set_features)
-        bel.parameters['PRESELECT_I0'] = '"TRUE"' if ('ZPRESELECT_I0'
-                                                      not in set_features) else '"FALSE"'
-        bel.parameters['PRESELECT_I1'] = '"TRUE"' if int(
-            'PRESELECT_I1' in set_features) else '"FALSE"'
-        bel.parameters['INIT_OUT'] = int('INIT_OUT' in set_features)
+        bel = Bel("BUFGCTRL")
+        bel.set_bel("BUFGCTRL")
+        bel.parameters["IS_IGNORE0_INVERTED"] = int("IS_IGNORE0_INVERTED" not in set_features)
+        bel.parameters["IS_IGNORE1_INVERTED"] = int("IS_IGNORE1_INVERTED" not in set_features)
+        bel.parameters["IS_CE0_INVERTED"] = int("ZINV_CE0" not in set_features)
+        bel.parameters["IS_CE1_INVERTED"] = int("ZINV_CE1" not in set_features)
+        bel.parameters["IS_S0_INVERTED"] = int("ZINV_S0" not in set_features)
+        bel.parameters["IS_S1_INVERTED"] = int("ZINV_S1" not in set_features)
+        bel.parameters["PRESELECT_I0"] = (
+            '"TRUE"' if ("ZPRESELECT_I0" not in set_features) else '"FALSE"'
+        )
+        bel.parameters["PRESELECT_I1"] = (
+            '"TRUE"' if int("PRESELECT_I1" in set_features) else '"FALSE"'
+        )
+        bel.parameters["INIT_OUT"] = int("INIT_OUT" in set_features)
 
-        for sink in ('S0', 'S1', 'CE0', 'CE1', 'IGNORE0', 'IGNORE1'):
-            site_pips = make_inverter_path(sink, bel.parameters['IS_{}_INVERTED'.format(sink)])
+        for sink in ("S0", "S1", "CE0", "CE1", "IGNORE0", "IGNORE1"):
+            site_pips = make_inverter_path(sink, bel.parameters["IS_{}_INVERTED".format(sink)])
             site.add_sink(bel, sink, sink, bel.bel, sink, site_pips=site_pips)
 
-        for sink in ('I0', 'I1'):
+        for sink in ("I0", "I1"):
             site.add_sink(bel, sink, sink, bel.bel, sink)
 
-        site.add_source(bel, 'O', 'O', bel.bel, 'O')
+        site.add_source(bel, "O", "O", bel.bel, "O")
 
         site.add_bel(bel)
 
@@ -135,59 +138,64 @@ def cleanup_hrow(top, site):
         return
 
     # Get source for CE
-    source = top.find_source_from_sink(site, 'CE')
+    source = top.find_source_from_sink(site, "CE")
     # Get CE inversion
-    inv_ce = bel.parameters['IS_CE_INVERTED']
+    inv_ce = bel.parameters["IS_CE_INVERTED"]
 
     # Determine if the BUFHCE is permanently enabled
     if not (source in [0, 1] and (source ^ inv_ce) == 1):
         return
 
     # Get source of BUFHCE input before we remove it from top
-    bufhce_i_wire_pkey = site.site_wire_to_wire_pkey['I']
+    bufhce_i_wire_pkey = site.site_wire_to_wire_pkey["I"]
     bufhce_i_wire_name = top.wire_pkey_to_wire[bufhce_i_wire_pkey]
     driver_name = top.wire_assigns.find_sources_from_sink(bufhce_i_wire_name)
     assert driver_name, ("No source found for BUFHCE input", bufhce_i_wire_pkey)
     # More than one source currently possible since site cleanup order is non-deterministic.
     # TODO: either support multiple sources or cleanup brams/dsps, etc. before BUFHCEs.
-    assert len(driver_name) == 1, ("Multiple sources found for BUFHCE input", bufhce_i_wire_pkey,
-                                   driver_name)
+    assert len(driver_name) == 1, (
+        "Multiple sources found for BUFHCE input",
+        bufhce_i_wire_pkey,
+        driver_name,
+    )
     driver_name = driver_name.pop()
-    idx = driver_name.find('Y')
-    idx = driver_name.find('_', idx)
-    driver_tile, driver_name = driver_name[:idx], driver_name[idx + 1:]
-    idx = driver_name.rfind('_')
+    idx = driver_name.find("Y")
+    idx = driver_name.find("_", idx)
+    driver_tile, driver_name = driver_name[:idx], driver_name[idx + 1 :]
+    idx = driver_name.rfind("_")
     driver_site = driver_name[:idx]
-    driver_name = driver_name[idx + 1:]
+    driver_name = driver_name[idx + 1 :]
     assert driver_tile in top.sites  # top.sites is a defaultdict that will auto-add keys
     clk_source = top.sites[driver_tile][driver_site].site_wire_to_wire_pkey[driver_name]
 
     bufhce_i_net = top.nets[clk_source]
 
     # Prune site routing
-    site.prune_site_routing(('site_pin', 'I'))
-    site.prune_site_routing(('site_pin', 'CE'))
-    site.prune_site_routing(('bel_pin', 'BUFHCE', 'O', 'output'))
+    site.prune_site_routing(("site_pin", "I"))
+    site.prune_site_routing(("site_pin", "CE"))
+    site.prune_site_routing(("bel_pin", "BUFHCE", "O", "output"))
 
     # Remove the BUFHCE source. This is needed as the bel cannot be
     # removed when connected to the source (clearing bel.connections
     # doesn't solve that).
-    del site.sources['O']
+    del site.sources["O"]
 
     # Remove the BUFHCE bel connection and the bel itself
     bel.connections = {}
     top.remove_bel(site, bel)
 
-    del site.sinks['I']
+    del site.sinks["I"]
 
     # Link site input and output
-    site.link_site_routing([
-        ('site_pin', 'I'),
-        ('site_pin', 'O'),
-    ])
+    site.link_site_routing(
+        [
+            ("site_pin", "I"),
+            ("site_pin", "O"),
+        ]
+    )
 
     # Identify all sinks driven by the BUFHCE, store their wire pkeys
-    bufhce_o_wire_pkey = site.site_wire_to_wire_pkey['O']
+    bufhce_o_wire_pkey = site.site_wire_to_wire_pkey["O"]
     bufhce_o_net = top.nets[bufhce_o_wire_pkey]
     assert None not in top.wires
     clk_sinks = {
@@ -200,7 +208,9 @@ def cleanup_hrow(top, site):
     # # and store them
     other_clk_sinks = {
         w: top.unrouted_sinks[w]
-        for w in bufhce_i_net.route_wire_pkeys if w != bufhce_i_wire_pkey and w not in top.nets
+        for w in bufhce_i_net.route_wire_pkeys
+        if w != bufhce_i_wire_pkey
+        and w not in top.nets
         and top.wire_pkey_to_wire.get(w) in top.wires
     }
 
@@ -254,33 +264,33 @@ def process_hrow(conn, top, tile, features):
         if f.value == 0:
             continue
 
-        parts = f.feature.split('.')
+        parts = f.feature.split(".")
 
-        if parts[1] != 'BUFHCE':
+        if parts[1] != "BUFHCE":
             continue
 
-        bufhs[parts[2]].add('.'.join(parts[3:]))
+        bufhs[parts[2]].add(".".join(parts[3:]))
 
     for bufh, set_features in bufhs.items():
-        if 'IN_USE' not in set_features:
+        if "IN_USE" not in set_features:
             continue
 
         bufhce_site = get_bufhce_site(top.db, top.grid, tile, bufh)
         site = Site(None, site=bufhce_site, tile=tile)
 
-        bel = Bel('BUFHCE')
-        bel.set_bel('BUFHCE')
-        if 'CE_TYPE.ASYNC' in set_features:
-            bel.parameters['CE_TYPE'] = '"ASYNC"'
+        bel = Bel("BUFHCE")
+        bel.set_bel("BUFHCE")
+        if "CE_TYPE.ASYNC" in set_features:
+            bel.parameters["CE_TYPE"] = '"ASYNC"'
         else:
-            bel.parameters['CE_TYPE'] = '"SYNC"'
-        bel.parameters['IS_CE_INVERTED'] = int('ZINV_CE' not in set_features)
-        bel.parameters['INIT_OUT'] = int('INIT_OUT' in set_features)
+            bel.parameters["CE_TYPE"] = '"SYNC"'
+        bel.parameters["IS_CE_INVERTED"] = int("ZINV_CE" not in set_features)
+        bel.parameters["INIT_OUT"] = int("INIT_OUT" in set_features)
 
-        for sink in ('I', 'CE'):
+        for sink in ("I", "CE"):
             site.add_sink(bel, sink, sink, bel.bel, sink)
 
-        site.add_source(bel, 'O', 'O', bel.bel, 'O')
+        site.add_source(bel, "O", "O", bel.bel, "O")
 
         site.add_bel(bel, name="BUFHCE")
 

@@ -17,9 +17,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from array import array
 import functools
 import sqlite3
+from array import array
 
 _conn: sqlite3.Connection = None
 _c: sqlite3.Cursor = None
@@ -39,13 +39,15 @@ def get_tile_name_type(phy_tile_pkey):
         FROM phy_tile pt
         JOIN tile_type tt ON pt.tile_type_pkey = tt.pkey
         WHERE pt.pkey = ?
-        """, (phy_tile_pkey, ))
+        """,
+        (phy_tile_pkey,),
+    )
     return _c.fetchone()
 
 
 @functools.lru_cache(maxsize=None)  # hit rate: 97.93% - hits=3498991, misses=74136
 def get_tile_type_pkey(tile):
-    _c.execute('SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?', (tile, ))
+    _c.execute("SELECT pkey, tile_type_pkey FROM phy_tile WHERE name = ?", (tile,))
     return _c.fetchone()
 
 
@@ -62,18 +64,18 @@ def get_tile_wires(phy_tile_pkey):
     """Returns (base, pkeys, nodes). Index with wire_in_tile_pkey - base."""
     sql_select = "SELECT wire_in_tile_pkey, pkey, node_pkey FROM wire WHERE phy_tile_pkey = ? "
     sql_order = "ORDER BY wire_in_tile_pkey"
-    _c.execute(sql_select + sql_order, (phy_tile_pkey, ))
+    _c.execute(sql_select + sql_order, (phy_tile_pkey,))
     rows = _c.fetchall()
     base = rows[0][0]
-    pkeys = array('i', (r[1] for r in rows))
-    nodes = array('i', (r[2] for r in rows))
+    pkeys = array("i", (r[1] for r in rows))
+    nodes = array("i", (r[2] for r in rows))
     return base, pkeys, nodes
 
 
 @functools.lru_cache(maxsize=1)  # hit rate: 50.47% - hits=32791, misses=32179, currsize=1
 def get_named_tile_wires(tile_name):
     """
-    Returns a dictionary mapping wire_name -> (wire.pkey, wire.node_pkey) 
+    Returns a dictionary mapping wire_name -> (wire.pkey, wire.node_pkey)
     for all wires in the specified tile.
 
     This gets called by verilog.primitives.Site.integrate_site(). But, the main
@@ -95,7 +97,9 @@ def get_named_tile_wires(tile_name):
             wire_in_tile wit ON wit.pkey = w.wire_in_tile_pkey
         WHERE
             pt.name = ?;
-        """, (tile_name, ))
+        """,
+        (tile_name,),
+    )
 
     return {row[0]: row[1:] for row in _c.fetchall()}
 
@@ -118,26 +122,26 @@ def maybe_get_pip_wires(tile, src_wire, sink_wire):
 
 def get_node_pkey(wire_pkey):
     "Always called with a valid wire_pkey"
-    _c.execute("SELECT node_pkey FROM wire WHERE pkey = ?", (wire_pkey, ))
+    _c.execute("SELECT node_pkey FROM wire WHERE pkey = ?", (wire_pkey,))
     return _c.fetchone()[0]
 
 
 def get_wires_in_node(node_pkey):
     sql = "SELECT pkey, phy_tile_pkey, wire_in_tile_pkey FROM wire WHERE node_pkey = ?"
-    _c.execute(sql, (node_pkey, ))
+    _c.execute(sql, (node_pkey,))
     return _c.fetchall()
 
 
 def get_tile_type(tile_name):
     sel_namne = "SELECT name FROM tile_type WHERE pkey = "
     sel_tile_type_pkey = "(SELECT tile_type_pkey FROM phy_tile WHERE name = ?)"
-    _c.execute(sel_namne + sel_tile_type_pkey, (tile_name, ))
+    _c.execute(sel_namne + sel_tile_type_pkey, (tile_name,))
     return _c.fetchone()[0]
 
 
 def get_tile_name_from_wire(wire_pkey):
     sql = "SELECT name FROM phy_tile WHERE pkey = (SELECT phy_tile_pkey FROM wire WHERE pkey = ?)"
-    _c.execute(sql, (wire_pkey, ))
+    _c.execute(sql, (wire_pkey,))
     return _c.fetchone()[0]
 
 

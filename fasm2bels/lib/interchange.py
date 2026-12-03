@@ -20,14 +20,26 @@
 from collections import defaultdict
 
 from fpga_interchange.interchange_capnp import Interchange, write_capnp_file
-from fpga_interchange.logical_netlist import LogicalNetlist, Library, Cell, \
-        Direction, CellInstance
-from fpga_interchange.physical_netlist import Placement, PhysicalPip, \
-        PhysicalBelPin, PhysicalSitePin, PhysicalSitePip, PhysicalNetlist, \
-        PhysicalNetType
+from fpga_interchange.logical_netlist import (
+    Cell,
+    CellInstance,
+    Direction,
+    Library,
+    LogicalNetlist,
+)
+from fpga_interchange.physical_netlist import (
+    PhysicalBelPin,
+    PhysicalNetlist,
+    PhysicalNetType,
+    PhysicalPip,
+    PhysicalSitePin,
+    PhysicalSitePip,
+    Placement,
+)
+
+from ..database.connection_db_utils import get_node_from_site_pins, maybe_get_pip_wires
 from ..models.utils import make_bus
 from ..models.verilog.primitives import Site
-from ..database.connection_db_utils import maybe_get_pip_wires, get_node_from_site_pins
 
 EMPTY_SET = frozenset()
 
@@ -35,10 +47,10 @@ EMPTY_SET = frozenset()
 class PhysicalBelPinWithDirection(PhysicalBelPin):
 
     _dir_map = {  # Direction, is_root, site_source
-        'inout': (Direction.Inout, True, False),
-        'input': (Direction.Input, False, False),
-        'output': (Direction.Output, True, False),
-        'site_source': (Direction.Output, False, True)
+        "inout": (Direction.Inout, True, False),
+        "input": (Direction.Input, False, False),
+        "output": (Direction.Output, True, False),
+        "site_source": (Direction.Output, False, True),
     }
 
     def __init__(self, site, bel, pin, direction):
@@ -79,14 +91,14 @@ class PhysicalSitePinForStitching(PhysicalSitePin):
 
 
 _tuple_to_obj = {
-    'site_pin': PhysicalSitePinForStitching,
-    'bel_pin': PhysicalBelPinWithDirection,
-    'site_pip': PhysicalSitePipForStitching
+    "site_pin": PhysicalSitePinForStitching,
+    "bel_pin": PhysicalBelPinWithDirection,
+    "site_pip": PhysicalSitePipForStitching,
 }
 
 
 def convert_tuple_to_object(site_name, tup):
-    """ Convert physical netlist tuple to object.
+    """Convert physical netlist tuple to object.
 
     Physical netlist tuples are light weight ways to represent the physical
     net tree.
@@ -135,7 +147,7 @@ def convert_tuple_to_object(site_name, tup):
 
 
 def add_site_routing_children(site_name, parent_obj, children, site_routing, inverted_root):
-    """ Convert site_routing map into Physical* python objects.
+    """Convert site_routing map into Physical* python objects.
 
     site (Site) - Site object that contains site routing.
     parent_obj (Physical* python object) - Parent Physical* object to add new
@@ -153,7 +165,7 @@ def add_site_routing_children(site_name, parent_obj, children, site_routing, inv
         if children1 is None:
             continue
         child_tuple = Site._SITE_ROUTING_TUPLES[child]
-        if child_tuple[0] == 'inverter':
+        if child_tuple[0] == "inverter":
             if inverted_root is not None:
                 for child2 in children1:
                     child2_tuple = Site._SITE_ROUTING_TUPLES[child2]
@@ -164,14 +176,13 @@ def add_site_routing_children(site_name, parent_obj, children, site_routing, inv
                     # There should be no double site inverters (hopefully?)
                     children2 = site_routing.get(child2, None)
                     if children2 is not None:
-                        add_site_routing_children(site_name,
-                                                  obj,
-                                                  children2,
-                                                  site_routing,
-                                                  inverted_root=None)
+                        add_site_routing_children(
+                            site_name, obj, children2, site_routing, inverted_root=None
+                        )
             else:
-                add_site_routing_children(site_name, parent_obj, children1, site_routing,
-                                          inverted_root)
+                add_site_routing_children(
+                    site_name, parent_obj, children1, site_routing, inverted_root
+                )
         else:
             obj = convert_tuple_to_object(site_name, child_tuple)
             parent_obj.branches.append(obj)
@@ -180,7 +191,7 @@ def add_site_routing_children(site_name, parent_obj, children, site_routing, inv
 
 
 def output_site_routing(site, net_roots, site_routing, constant_nets):
-    """ Convert site_routing into map of nets to site local sources.
+    """Convert site_routing into map of nets to site local sources.
 
     site (Site) - Site object that contains site routing.
     net_roots (dict) - Map of root site routing tuples to the net name for
@@ -206,8 +217,9 @@ def output_site_routing(site, net_roots, site_routing, constant_nets):
         root_obj = convert_tuple_to_object(site_name, Site._SITE_ROUTING_TUPLES[root])
         children = site_routing.get(root, None)
         if children is not None:
-            add_site_routing_children(site_name, root_obj, children, site_routing,
-                                      inverted_roots.get(net_name, None))
+            add_site_routing_children(
+                site_name, root_obj, children, site_routing, inverted_roots.get(net_name, None)
+            )
 
         nets[net_name].append(root_obj)
 
@@ -215,7 +227,7 @@ def output_site_routing(site, net_roots, site_routing, constant_nets):
 
 
 def create_site_routing(site, top, logical_net_names, sub_cell_nets):
-    """ Convert site routing to Physical* nets.
+    """Convert site routing to Physical* nets.
 
     top : Module
 
@@ -253,11 +265,11 @@ def create_site_routing(site, top, logical_net_names, sub_cell_nets):
     dest_to_src = {}
 
     for parent, children in site.site_routing.items():
-        if Site._SITE_ROUTING_TUPLES[parent][0] == 'bel_pin':
+        if Site._SITE_ROUTING_TUPLES[parent][0] == "bel_pin":
             bel_pins.add(parent)
 
         for child in children:
-            if Site._SITE_ROUTING_TUPLES[child][0] == 'bel_pin':
+            if Site._SITE_ROUTING_TUPLES[child][0] == "bel_pin":
                 bel_pins.add(child)
 
             src = dest_to_src.get(child)
@@ -289,7 +301,7 @@ def create_site_routing(site, top, logical_net_names, sub_cell_nets):
     for bel_pin_key in bel_pins:
         bel_tuple = Site._SITE_ROUTING_TUPLES[bel_pin_key]
 
-        if bel_tuple[3] == 'site_source':
+        if bel_tuple[3] == "site_source":
             continue
 
         bel_name = bel_tuple[1]
@@ -320,8 +332,13 @@ def create_site_routing(site, top, logical_net_names, sub_cell_nets):
         sub_net_name = bel.get_physical_net_name(instance_name, bel_name, bel_pin)
 
         if net_name is None:
-            assert sub_net_name is not None, (instance_name, bel_name, bel_pin, cell_pin,
-                                              bel.physical_net_names)
+            assert sub_net_name is not None, (
+                instance_name,
+                bel_name,
+                bel_pin,
+                cell_pin,
+                bel.physical_net_names,
+            )
             net_name = sub_net_name
             sub_net_name = None
 
@@ -382,10 +399,10 @@ def create_site_routing(site, top, logical_net_names, sub_cell_nets):
     return net_roots
 
 
-class NodeCache():
-    """ Cache of route segment to node_pkey and node_pkey to route segments. """
+class NodeCache:
+    """Cache of route segment to node_pkey and node_pkey to route segments."""
 
-    __slots__ = ('id_to_obj', 'id_to_nodes', 'node_to_ids')
+    __slots__ = ("id_to_obj", "id_to_nodes", "node_to_ids")
 
     def __init__(self):
         self.id_to_obj = {}
@@ -393,7 +410,7 @@ class NodeCache():
         self.node_to_ids = defaultdict(set)
 
     def add_route_branch(self, root_obj, site_type_pins):
-        """ Add route branch to cache.
+        """Add route branch to cache.
 
         top : fasm2bels.models.verilog.primitives.Module
 
@@ -442,7 +459,7 @@ class NodeCache():
             self._check_tree(child, nodes)
 
     def check_tree(self, obj):
-        """ 
+        """
         Check that the routing tree at and below obj is valid.
 
         This method should be called after all route segments have been added
@@ -453,16 +470,16 @@ class NodeCache():
             self._check_tree(child, self.id_to_nodes[id(obj)])
 
     def attach(self, parent_id, child_id):
-        """ Attach a child routing tree to the routing tree for parent. """
+        """Attach a child routing tree to the routing tree for parent."""
         self.id_to_obj[parent_id].branches.append(self.id_to_obj[child_id])
 
     def nodes_for_branch(self, obj):
-        """ Return the node pkey's attached to the routing branch in obj. """
+        """Return the node pkey's attached to the routing branch in obj."""
         return self.id_to_nodes[id(obj)]
 
 
 def yield_branches(routing_branch):
-    """ Yield all routing branches starting from the given route segment.
+    """Yield all routing branches starting from the given route segment.
 
     This will yield the input route branch in addition to its children.
 
@@ -481,7 +498,7 @@ def yield_branches(routing_branch):
 
 
 def duplicate_check(sources, stubs):
-    """ Check routing sources and stubs for duplicate objects.
+    """Check routing sources and stubs for duplicate objects.
 
     Returns the total number of routing branches in the sources and stubs list.
 
@@ -501,7 +518,7 @@ def duplicate_check(sources, stubs):
 
 
 def attach_candidates(node_cache, id_to_idx, stitched_stubs, objs_to_attach, route_branch, visited):
-    """ Attach children of branches in the routing tree route_branch.
+    """Attach children of branches in the routing tree route_branch.
 
     node_cache : NodeCache
         A node cache that contains all routing branches in the net.
@@ -554,7 +571,7 @@ def attach_candidates(node_cache, id_to_idx, stitched_stubs, objs_to_attach, rou
 
 
 def attach_from_parents(node_cache, id_to_idx, parents, visited):
-    """ Attach children routing tree starting from list of parent routing trees.
+    """Attach children routing tree starting from list of parent routing trees.
 
     node_cache : NodeCache
         A node cache that contains all routing branches in the net.
@@ -574,12 +591,14 @@ def attach_from_parents(node_cache, id_to_idx, parents, visited):
 
     stitched_stubs = set()
     for parent in parents:
-        attach_candidates(node_cache=node_cache,
-                          id_to_idx=id_to_idx,
-                          stitched_stubs=stitched_stubs,
-                          objs_to_attach=objs_to_attach,
-                          route_branch=parent,
-                          visited=visited)
+        attach_candidates(
+            node_cache=node_cache,
+            id_to_idx=id_to_idx,
+            stitched_stubs=stitched_stubs,
+            objs_to_attach=objs_to_attach,
+            route_branch=parent,
+            visited=visited,
+        )
 
     for branch_id, child_id in objs_to_attach:
         # The branch_id should not be in the id_to_idx map, because it should
@@ -600,7 +619,7 @@ def attach_from_parents(node_cache, id_to_idx, parents, visited):
 
 
 def stitch_stubs(stubs, site_type_pins):
-    """ Stitch stubs of the routing tree into trees routed from net sources. """
+    """Stitch stubs of the routing tree into trees routed from net sources."""
     sources = []
 
     # Verify input stubs have no loops.
@@ -669,7 +688,7 @@ def stitch_stubs(stubs, site_type_pins):
 
 
 def create_top_level_ports(top_cell, top, port_list, direction):
-    """ Add top level ports to logical netlist. """
+    """Add top level ports to logical netlist."""
     for wire, width in make_bus(port_list):
         prop = top.port_property.get(wire, {})
 
@@ -680,26 +699,26 @@ def create_top_level_ports(top_cell, top, port_list, direction):
         else:
             top_cell.add_bus_port(wire, direction, start=width, end=0, property_map=prop)
             for idx in range(width + 1):
-                net_name = f'{wire}[{idx}]'
+                net_name = f"{wire}[{idx}]"
                 top_cell.add_net(net_name)
                 top_cell.connect_net_to_cell_port(net_name, wire, idx=idx)
 
 
 def output_logical_netlist(top, f_logical, interchange, constant_nets):
-    """ Output logical netlist from top level Module class object. """
-    hdi_primitives = Library('hdi_primitives')
-    work = Library('work')
+    """Output logical netlist from top level Module class object."""
+    hdi_primitives = Library("hdi_primitives")
+    work = Library("work")
     libraries = {hdi_primitives.name: hdi_primitives, work.name: work}
 
     top_cell = Cell(top.name)
 
-    top_cell.add_cell_instance(name='VCC', cell_name="VCC")
+    top_cell.add_cell_instance(name="VCC", cell_name="VCC")
     top_cell.add_net(constant_nets[1])
-    top_cell.connect_net_to_instance(net_name=constant_nets[1], instance_name='VCC', port="P")
+    top_cell.connect_net_to_instance(net_name=constant_nets[1], instance_name="VCC", port="P")
 
-    top_cell.add_cell_instance(name='GND', cell_name="GND")
+    top_cell.add_cell_instance(name="GND", cell_name="GND")
     top_cell.add_net(constant_nets[0])
-    top_cell.connect_net_to_instance(net_name=constant_nets[0], instance_name='GND', port="G")
+    top_cell.connect_net_to_instance(net_name=constant_nets[0], instance_name="GND", port="G")
 
     # Parse top level port names, and convert to bussed ports as needed.
     create_top_level_ports(top_cell, top, top.root_in, Direction.Input)
@@ -711,7 +730,7 @@ def output_logical_netlist(top, f_logical, interchange, constant_nets):
             top_cell.add_net(name=wire)
         else:
             for idx in range(width + 1):
-                top_cell.add_net(name=f'{wire}[{idx}]')
+                top_cell.add_net(name=f"{wire}[{idx}]")
 
     # Create a list of each primative instances to later build up a primative
     # model library.
@@ -738,9 +757,9 @@ def output_logical_netlist(top, f_logical, interchange, constant_nets):
     work.add_cell(top_cell)
 
     _dir_map = {
-        'inout': Direction.Inout,
-        'input': Direction.Input,
-        'output': Direction.Output,
+        "inout": Direction.Inout,
+        "input": Direction.Input,
+        "output": Direction.Output,
     }
 
     # Construct library cells based on data from top module.
@@ -756,7 +775,7 @@ def output_logical_netlist(top, f_logical, interchange, constant_nets):
                 if port_is_output[port]:
                     # The current model doesn't handle IO at all, so add
                     # special cases for IO ports in the library.
-                    if cellname.startswith('IOBUF') and port == "IO":
+                    if cellname.startswith("IOBUF") and port == "IO":
                         direction = Direction.Inout
                     else:
                         direction = Direction.Output
@@ -820,7 +839,7 @@ def output_logical_netlist(top, f_logical, interchange, constant_nets):
         name=top.name,
         property_map={},
         top_instance_name=top.name,
-        top_instance=CellInstance(cell_name=top.name, view='netlist', property_map={}),
+        top_instance=CellInstance(cell_name=top.name, view="netlist", property_map={}),
         libraries=libraries,
     ).convert_to_capnp(interchange)
     write_capnp_file(logical_netlist, f_logical)
@@ -882,7 +901,7 @@ def output_phy_netlist(interchange, top, part, f_physical, logical_net_names, co
                 for phys_bel in bel.physical_bels:
                     placement = Placement(
                         cell_type=phys_bel.module,
-                        cell_name=cell_instance + '/' + phys_bel.name,
+                        cell_name=cell_instance + "/" + phys_bel.name,
                         site=bel.site,
                         bel=phys_bel.bel,
                     )
@@ -932,18 +951,19 @@ def output_phy_netlist(interchange, top, part, f_physical, logical_net_names, co
         sources = []
         sources, stubs = stitch_stubs(stubs, site_type_pins)
 
-        physical_netlist.add_physical_net(net_name=sub_cell_nets.get(net_name, net_name),
-                                          sources=sources,
-                                          stubs=stubs,
-                                          net_type=net_to_type.get(net_name,
-                                                                   PhysicalNetType.Signal))
+        physical_netlist.add_physical_net(
+            net_name=sub_cell_nets.get(net_name, net_name),
+            sources=sources,
+            stubs=stubs,
+            net_type=net_to_type.get(net_name, PhysicalNetType.Signal),
+        )
 
     phys_netlist_capnp = physical_netlist.convert_to_capnp(interchange)
     write_capnp_file(phys_netlist_capnp, f_physical)
 
 
 def output_interchange(top, capnp_folder, part, logical, physical, xdc):
-    """ 
+    """
     Output FPGA interchange from top level Module class object.
 
     top (Module) - Top level module.
@@ -962,11 +982,11 @@ def output_interchange(top, capnp_folder, part, logical, physical, xdc):
     }
 
     top.constant_nets = constant_nets
-    with open(logical, 'wb') as f_logical:
+    with open(logical, "wb") as f_logical:
         logical_net_names = output_logical_netlist(top, f_logical, interchange, constant_nets)
 
-    with open(physical, 'wb') as f_physical:
+    with open(physical, "wb") as f_physical:
         output_phy_netlist(interchange, top, part, f_physical, logical_net_names, constant_nets)
 
-    with open(xdc, 'w') as f_xdc:
+    with open(xdc, "w") as f_xdc:
         f_xdc.writelines(top.output_extra_tcl())

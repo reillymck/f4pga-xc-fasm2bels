@@ -17,8 +17,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog.primitives import Bel, Site
 from .utils import add_bel_attributes, add_site_ports
+from .verilog.primitives import Bel, Site
 
 ZERO_VAL_PARAMS = {
     "CBCC_DATA_SOURCE_SEL": "ENCODED",
@@ -34,7 +34,7 @@ ZERO_VAL_PARAMS = {
 
 
 def get_gtp_channel_site(db, grid, tile, site_type):
-    """ Return the prjxray.tile.Site object for the given GTP site. """
+    """Return the prjxray.tile.Site object for the given GTP site."""
     gridinfo = grid.gridinfo_at_tilename(tile)
     tile_type = db.get_tile_type(gridinfo.tile_type)
 
@@ -54,7 +54,7 @@ def process_gtp_channel(conn, top, tile_name, features):
     site_name = "GTPE2_CHANNEL"
 
     # Filter only GTPE2_CHANNEL related features
-    gtp_channel_features = [f for f in features if '{}.'.format(site_name) in f.feature]
+    gtp_channel_features = [f for f in features if "{}.".format(site_name) in f.feature]
     if len(gtp_channel_features) == 0:
         return
 
