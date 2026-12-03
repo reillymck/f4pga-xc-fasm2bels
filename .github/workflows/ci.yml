@@ -28,7 +28,7 @@ jobs:
 
     steps:
 
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v1
       with:
         submodules: recursive
 
@@ -39,16 +39,8 @@ jobs:
 
     - name: Install
       run: |
-        if ! command -v uv >/dev/null 2>&1; then
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-        fi
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-    - name: Cache uv artifacts
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/uv
-        key: uv-${{ runner.os }}-${{ runner.arch }}-py3.8-${{ hashFiles('uv.lock') }}
+        sudo apt update
+        pip install --upgrade -r requirements.txt
 
     - uses: SymbiFlow/actions/checks@main
       with:
@@ -79,7 +71,7 @@ jobs:
 
     steps:
 
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v1
       with:
         submodules: recursive
 
@@ -87,24 +79,14 @@ jobs:
       run: |
         apt update
         apt install -y python3.8 python3-pip python3-dev cmake git wget
-        export PATH="$HOME/.local/bin:$PATH"
-        if ! command -v uv >/dev/null 2>&1; then
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-        fi
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-    - name: Cache uv artifacts
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/uv
-        key: uv-${{ runner.os }}-${{ runner.arch }}-py3.8-${{ hashFiles('uv.lock') }}
 
     - name: Get and build tools
       run: |
-        make env
         make build
+        make env
 
     - name: Test
       run: |
+        source env/conda/bin/activate f4pga_xc_fasm2bels
         source .github/workflows/check_env.sh
         source .github/workflows/test.sh
