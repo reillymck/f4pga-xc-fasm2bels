@@ -17,15 +17,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import re
-import json
-import os
-from .verilog_modeling import Bel, Site, make_inverter_path
 from .utils import add_bel_attributes, add_site_ports
+from .verilog.primitives import Bel, Site
 
 
 def get_pcie_site(db, grid, tile, site):
-    """ Return the prjxray.tile.Site object for the given PCIE site. """
+    """Return the prjxray.tile.Site object for the given PCIE site."""
     gridinfo = grid.gridinfo_at_tilename(tile)
     tile_type = db.get_tile_type(gridinfo.tile_type)
 
@@ -46,7 +43,7 @@ def process_pcie(conn, top, tile_name, features):
     site_name = "PCIE_2_1"
 
     # Filter only PCIE_2_1 related features
-    pcie_features = [f for f in features if 'PCIE.' in f.feature]
+    pcie_features = [f for f in features if "PCIE." in f.feature]
     if len(pcie_features) == 0:
         return
 

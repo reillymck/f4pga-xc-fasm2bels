@@ -17,14 +17,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import unittest
-from parameterized import parameterized
 import pathlib
-from fasm2bels.lib import parse_xdc
-import yaml
+import unittest
 
-XDC_PARSING_PATH = pathlib.Path(
-    __file__).absolute().parent / "test_data" / "xdc_parsing"
+import yaml
+from parameterized import parameterized
+
+from fasm2bels.lib import parse_xdc
+
+XDC_PARSING_PATH = pathlib.Path(__file__).absolute().parent / "test_data" / "xdc_parsing"
 XDC_INPUTS_PATH = XDC_PARSING_PATH / "xdc_inputs"
 YAML_GOLDEN_PATH = XDC_PARSING_PATH / "yaml_golden"
 
@@ -44,10 +45,10 @@ class TestXdcParser(unittest.TestCase):
         yaml_path = YAML_GOLDEN_PATH / (test_name + ".yaml")
         self.assertTrue(yaml_path.is_file())
 
-        with open(xdc_path, 'r') as fp:
+        with open(xdc_path, "r") as fp:
             constraints = parse_xdc.parse_simple_xdc(fp)
 
-        with open(yaml_path, 'r') as fp:
+        with open(yaml_path, "r") as fp:
             net_props = yaml.safe_load(fp)
 
         all_constraints = {}

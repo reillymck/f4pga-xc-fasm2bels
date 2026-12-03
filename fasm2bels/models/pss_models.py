@@ -17,7 +17,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from .verilog_modeling import Site, Bel
+import json
+import os
+
+from .verilog.primitives import Bel, Site
 
 # =============================================================================
 
@@ -49,10 +52,19 @@ def get_ps7_site(db):
     return None, None
 
 
-def insert_ps7(top, pss_tile, ps7_site, ps7_ports):
+def maybe_insert_ps7(top, db, db_root):
     """
-    Adds the PS7 instance to the design
+    Adds the PS7 instance to the design if it exists on the part.
+    cleanup_ps7 will remove it if it is not connected to the PL fabric.
     """
+    pss_tile, ps7_site = get_ps7_site(db)
+    if pss_tile is None or ps7_site is None:
+        return
+
+    # First load the PS7 ports
+    fname = os.path.join(db_root, "ps7_ports.json")
+    with open(fname, "r") as fp:
+        ps7_ports = json.load(fp)
 
     # Add the site+bel
     site = Site(None, ps7_site, pss_tile)
@@ -66,11 +78,9 @@ def insert_ps7(top, pss_tile, ps7_site, ps7_ports):
         if port["class"] != "normal":
             if port["class"] in ["mio"]:
                 if port["width"] == 1:
-                    bel.add_unconnected_port(
-                        name, width=None, direction=port["direction"])
+                    bel.add_unconnected_port(name, width=None, direction=port["direction"])
                 else:
-                    bel.add_unconnected_port(
-                        name, width=port["width"], direction=port["direction"])
+                    bel.add_unconnected_port(name, width=port["width"], direction=port["direction"])
 
             continue
 
@@ -108,7 +118,7 @@ def cleanup_ps7(top, site):
     """
 
     # Get the PS7 (if any)
-    ps7 = site.maybe_get_bel("PS7")
+    ps7 = site.bel_map.get("PS7")
     if ps7 is None:
         return
 

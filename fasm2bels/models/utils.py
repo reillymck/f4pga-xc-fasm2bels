@@ -17,12 +17,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import os
+import functools
 import json
+import os
 
 
 def make_bus(wires):
-    """ Combine bus wires into a consecutive bus.
+    """Combine bus wires into a consecutive bus.
 
     Args:
         wires ([str]): Takes list of wire names.
@@ -46,11 +47,11 @@ def make_bus(wires):
     buses = {}
 
     for w in wires:
-        widx = w.rfind('[')
-        if widx != -1 and w[-1] == ']':
+        widx = w.rfind("[")
+        if widx != -1 and w[-1] == "]":
 
             bus = w[0:widx]
-            idx = int(w[widx + 1:-1])
+            idx = int(w[widx + 1 : -1])
 
             if bus not in buses:
                 buses[bus] = []
@@ -67,7 +68,7 @@ def make_bus(wires):
 
 
 def escape_verilog_name(name):
-    """ Transform net names into escaped id and bus selection (if any)
+    """Transform net names into escaped id and bus selection (if any)
 
     Args:
         name (str): Net name
@@ -88,24 +89,18 @@ def escape_verilog_name(name):
     ...     'test')
     '\\\\test '
     """
+    idx = name.rfind("[")
+    if idx != -1 and name[-1] == "]" and name[idx + 1 : -1].find(":") == -1:
+        return "\\" + name[:idx] + " " + name[idx:]
 
-    idx = name.rfind('[')
-    bus_idx = None
-    if idx != -1 and name[-1] == ']':
-        try:
-            bus_idx = int(name[idx + 1:-1])
-        except ValueError:
-            pass
-
-    if bus_idx is None:
-        # Escape whole name
-        return '\\' + name + ' '
-
-    return '\\' + name[:idx] + ' ' + name[idx:]
+    # Escape whole name
+    return "\\" + name + " "
 
 
 def unescape_verilog_name(name):
-    """ Unescapes verilog names.
+    """
+    Unescapes verilog names. Currently, all interchange objects remain unescaped.
+    Legacy function in case that changes.
 
     >>> s0 = '$abc$6513$auto$alumacc.cc:474:replace_alu$1259.B_buf[4]'
     >>> s1 = escape_verilog_name(s0)
@@ -126,49 +121,12 @@ def unescape_verilog_name(name):
     >>> assert s0 == s2
     >>> s2
     'test'
-
     """
-    # TODO: This is pretty terrible. Maybe defer usage of verilog_modeling.escape_verilog_name?
-    if not name.startswith('\\'):
+    if name[0] != "\\":
         return name
-    else:
-        return name[1:].replace(' ', '')
 
-
-def flatten_wires(wire, wire_assigns, wire_name_net_map):
-    """ Given a wire, return the source net name (or constant string).
-
-    Arguments
-    ---------
-    wire : str
-        Wire to translate to source
-    wire_assigns : WireAssignsBimap object
-        Map of wires to their parents.  Equivilant to assign statements in
-        verilog.  Example:
-
-        assign A = B;
-
-        would be represented as:
-
-        {
-            'A': 'B'
-        }
-    wire_name_net_map : dict of str to str
-        Some wires have net names that originate from the post-synth eblif.
-        This maps programatic net names (e.g. CLBLL_L_X12Y110_SLICE_X16Y110_BO5)
-        to these post-synth eblif names.
-
-    """
-
-    wire = wire_assigns.get_source_for_sink(wire)
-
-    if wire in wire_name_net_map:
-        return wire_name_net_map[wire]
-    else:
-        if wire in [0, 1]:
-            return "1'b{}".format(wire)
-        else:
-            return wire
+    parts = name[1:].rsplit(" ", 1)
+    return parts[0] + parts[1]
 
 
 def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
@@ -177,8 +135,7 @@ def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
     taken from the corresponding cells data definition from the database.
     """
 
-    attrs_file = os.path.join(db_root, "cells_data",
-                              "{}_attrs.json".format(site_name))
+    attrs_file = os.path.join(db_root, "cells_data", f"{site_name}_attrs.json")
     with open(attrs_file, "r") as attrs_file:
         attrs = json.load(attrs_file)
 
@@ -194,14 +151,13 @@ def add_bel_attributes(db_root, site_name, site_obj, bel_obj):
             value = attr_info["values"][encoding_idx]
         elif attr_type == "BIN":
             value = site_obj.decode_multi_bit_feature(feature=attr)
-            value = "{digits}'b{value:0{digits}b}".format(
-                digits=attr_digits, value=value)
+            value = f"{attr_digits}'b{value:0{attr_digits}b}"
         elif attr_type == "BOOL":
             value = '"TRUE"' if site_obj.has_feature(attr) else '"FALSE"'
         elif attr_type == "STR":
             for val in attr_info["values"]:
-                if site_obj.has_feature("{}.{}".format(attr, val)):
-                    value = '"{}"'.format(val)
+                if site_obj.has_feature(f"{attr}.{val}"):
+                    value = f'"{val}"'
 
             if value is None:
                 continue
@@ -215,8 +171,7 @@ def add_site_ports(db_root, site_name, site_obj, bel_obj, filter_ports=[]):
     taken from the corresponding cells data definition from the database.
     """
 
-    ports_file = os.path.join(db_root, "cells_data",
-                              "{}_ports.json".format(site_name))
+    ports_file = os.path.join(db_root, "cells_data", "{}_ports.json".format(site_name))
 
     with open(ports_file, "r") as ports_file:
         ports = json.load(ports_file)
@@ -237,9 +192,64 @@ def add_site_ports(db_root, site_name, site_obj, bel_obj, filter_ports=[]):
                 wire_name = port
 
             if direction == "input" or direction == "clock":
-                site_obj.add_sink(bel_obj, port_name, wire_name, bel_obj.bel,
-                                  wire_name)
+                site_obj.add_sink(bel_obj, port_name, wire_name, bel_obj.bel, wire_name)
             else:
                 assert direction == "output", direction
-                site_obj.add_source(bel_obj, port_name, wire_name, bel_obj.bel,
-                                    wire_name)
+                site_obj.add_source(bel_obj, port_name, wire_name, bel_obj.bel, wire_name)
+
+
+def make_inverter_path(wire, inverted):
+    """Create site pip path through an inverter."""
+    inv = f"{wire}INV"
+    if inverted:
+        return [("site_pip", inv, f"{wire}_B"), ("inverter", inv)]
+    return [("site_pip", inv, wire)]
+
+
+@functools.lru_cache(maxsize=None)
+def make_site_pin_map(site_pins):
+    """Create map of site pin names to tile wire names."""
+    return {site_pin.name: site_pin.wire for site_pin in site_pins}
+
+
+def merge_exclusive_sets(set_a, set_b):
+    """set_b into set_a after verifying that set_a and set_b are disjoint."""
+    assert set_a.isdisjoint(set_b), set_a & set_b
+    set_a |= set_b
+
+
+def merge_exclusive_dicts(dict_a, dict_b):
+    """dict_b into dict_a after verifying that dict_a and dict_b have disjoint keys."""
+    assert dict_a.keys().isdisjoint(dict_b.keys())
+    dict_a.update(dict_b)
+
+
+def pin_to_wire_and_idx(pin):
+    """Break pin name into wire name and vector index.
+
+    Arguments
+    ---------
+    pin : str
+        Pin name, with optional vector index.
+
+    Returns
+    -------
+    wire : str
+        Wire name
+    idx : int
+        Vector index
+
+    >>> pin_to_wire_and_idx('A')
+    ('A', None)
+    >>> pin_to_wire_and_idx('A[0]')
+    ('A', 0)
+    >>> pin_to_wire_and_idx('A[1]')
+    ('A', 1)
+
+    """
+    idx = pin.rfind("[")
+    if idx == -1:
+        return (pin, None)
+    else:
+        assert pin[-1] == "]"
+        return (pin[:idx], int(pin[idx + 1 : -1]))

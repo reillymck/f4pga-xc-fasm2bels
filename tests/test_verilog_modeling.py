@@ -17,39 +17,42 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import unittest
-import fasm2bels.models.verilog_modeling
-from fasm2bels.models.verilog_modeling import Wire, Constant, Bus, NoConnect
 import doctest
+import unittest
+
+import fasm2bels.models.utils
+import fasm2bels.models.verilog.primitives
+from fasm2bels.models.verilog.connection_models import (
+    Bus,
+    ConnectionModel,
+    Constant,
+    NoConnect,
+    Wire,
+)
 
 
 class TestVerilogModeling(unittest.TestCase):
+
     def test_connections(self):
-        self.assertEqual("a", Wire("a").to_string())
-        self.assertEqual("1'b0", Constant(0).to_string())
-        self.assertEqual("1'b1", Constant(1).to_string())
-        self.assertEqual("{1'b0, 1'b1}",
-                         Bus([Constant(1), Constant(0)]).to_string())
-        self.assertEqual("{a, 1'b1}",
-                         Bus([Constant(1), Wire('a')]).to_string())
-        self.assertEqual("", NoConnect().to_string())
+        self.assertEqual("a", Wire("a").__str__())
+        self.assertEqual("1'b0", Constant(0).__str__())
+        self.assertEqual("1'b1", Constant(1).__str__())
+        self.assertEqual("{1'b0, 1'b1}", Bus([Constant(1), Constant(0)]).__str__())
+        self.assertEqual("{a, 1'b1}", Bus([Constant(1), Wire("a")]).__str__())
+        self.assertEqual("", NoConnect().__str__())
 
     def test_rename(self):
-        self.assertEqual("b", Wire("a").to_string({'a': 'b'}))
-        self.assertEqual("{b, 1'b1}",
-                         Bus([Constant(1), Wire('a')]).to_string({
-                             'a': 'b'
-                         }))
+        ConnectionModel.NET_RENAME_MAP = {"a": "b"}
+        self.assertEqual("b", Wire("a").__str__())
+        self.assertEqual("{b, 1'b1}", Bus([Constant(1), Wire("a")]).__str__())
 
     def test_iter_connections(self):
-        self.assertEqual(list(Wire('a').iter_wires()), [(None, "a")])
-        self.assertEqual(
-            list(Bus([Constant(1), Wire('a')]).iter_wires()), [(1, "a")])
-        self.assertEqual(
-            list(Bus([Wire('b'), Wire('a')]).iter_wires()), [(0, "b"),
-                                                             (1, "a")])
-        self.assertEqual(list(Constant(0).iter_wires()), [])
-        self.assertEqual(list(NoConnect().iter_wires()), [])
+        self.assertEqual(list(iter(Wire("a"))), [(None, "a")])
+        self.assertEqual(list(iter(Bus([Constant(1), Wire("a")]))), [(1, "a")])
+        self.assertEqual(list(iter(Bus([Wire("b"), Wire("a")]))), [(0, "b"), (1, "a")])
+        self.assertEqual(list(iter(Constant(0))), [])
+        self.assertEqual(list(iter(NoConnect())), [])
 
     def test_doctest(self):
-        doctest.testmod(fasm2bels.models.verilog_modeling)
+        doctest.testmod(fasm2bels.models.verilog.primitives)
+        doctest.testmod(fasm2bels.models.utils)

@@ -17,16 +17,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from collections import namedtuple
 import re
+from collections import namedtuple
+
 """ Used to parse XDC files for pin constraints """
 
-XdcIoConstraint = namedtuple("XdcIoConstraint",
-                             "net pad line_str line_num params")
+XdcIoConstraint = namedtuple("XdcIoConstraint", "net pad line_str line_num params")
 
 
 def to_int_float_or_string(s):
-    """ Convert string to int or float if possible
+    """Convert string to int or float if possible
 
     If s is an integer, return int(s)
     >>> to_int_float_or_string("3")
@@ -49,11 +49,7 @@ def to_int_float_or_string(s):
     """
 
     try:
-        s_int = int(s)
-
-        # int(s) will truncate.  If user specified a '.', return a float instead
-        if "." not in s:
-            return s_int
+        return int(s)  # int() throws Value error if there is a decmial in str
     except (TypeError, ValueError):
         pass
 
@@ -64,7 +60,7 @@ def to_int_float_or_string(s):
 
 
 def parse_simple_xdc(fp):
-    """ Parse a simple XDC file object and return list of XdcIoConstraint objects. """
+    """Parse a simple XDC file object and return list of XdcIoConstraint objects."""
 
     # For each port, maintain a dictionary of PROPERTIES
     port_to_params = {}
@@ -73,8 +69,7 @@ def parse_simple_xdc(fp):
     port_to_results = {}
 
     for line_number, line in enumerate(fp):
-        m = re.match(r"^\s*set_property\s+(.*)\[\s*get_ports\s+(.*)\]", line,
-                     re.I)
+        m = re.match(r"^\s*set_property\s+(.*)\[\s*get_ports\s+(.*)\]", line, re.I)
         if not m:
             continue
         properties = m.group(1).strip()
@@ -87,7 +82,7 @@ def parse_simple_xdc(fp):
 
         if port not in port_to_params:
             # Default DRIVE value is 12.
-            port_to_params[port] = {'DRIVE': 12}
+            port_to_params[port] = {"DRIVE": 12}
 
         # Check for pin property as part of a dictionary, ie:
         # -dict { PACKAGE_PIN N15   IOSTANDARD LVCMOS33 }
@@ -125,9 +120,9 @@ def parse_simple_xdc(fp):
                 )
 
     # Convert all property values to int/float when possible
-    for port in port_to_results:
-        for k, v in port_to_results[port].params.items():
-            port_to_results[port].params[k] = to_int_float_or_string(v)
+    for results in port_to_results.values():
+        for k, v in results.params.items():
+            results.params[k] = to_int_float_or_string(v)
 
     # Return list of XdcIoConstraint objects
-    return [port_to_results[port] for port in port_to_results]
+    return list(port_to_results.values())

@@ -17,37 +17,57 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-import unittest
-from parameterized import parameterized
-import os
-from os.path import exists
-import sys
-import tempfile
 import itertools
-import tarfile
+import os
+import shutil
 import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+from parameterized import parameterized
+
 from fasm2bels.fasm2bels import main
 
-
-test_names = ["add32","alu"]
+test_names = ["add32", "alu"]
+cur_dir = os.path.dirname(__file__)
 
 
 def unpack_tar(tar_file):
     tar = tarfile.open(name=tar_file, mode="r:gz")
     tar.extractall(path=os.path.dirname(tar_file))
 
+
 def create_golden_file(file_name, part):
-    vivado = os.environ.get('VIVADO_PATH') 
+    vivado = os.environ.get("VIVADO_PATH")
     assert vivado is not None, "VIVADO_PATH environmental variable was not set!"
-    golden_file_temp_dir = tempfile.TemporaryDirectory()
-    subprocess.run([vivado, "-nolog", "-nojournal", "-mode", "batch", "-source", "create_golden_file.tcl", "-tclargs", file_name, golden_file_temp_dir.name, part])
-    return golden_file_temp_dir    
+    golden_file_temp_dir = tempfile.TemporaryDirectory(delete=False)
+    subprocess.run(
+        [
+            vivado,
+            "-nolog",
+            "-nojournal",
+            "-mode",
+            "batch",
+            "-source",
+            "create_golden_file.tcl",
+            "-tclargs",
+            file_name,
+            golden_file_temp_dir.name,
+            part,
+        ],
+        check=True,
+        cwd=cur_dir,
+    )
+    return golden_file_temp_dir
+
 
 class TestEquivalence(unittest.TestCase):
+
     @classmethod
     def setUpClass(cls):
-        cls.channels_file = tempfile.NamedTemporaryFile(
-            suffix='channels.db', delete=False)
+        cls.channels_file = tempfile.NamedTemporaryFile(suffix="channels.db", delete=False)
         cls.channels_file.close()
         os.unlink(cls.channels_file.name)
 
@@ -57,77 +77,76 @@ class TestEquivalence(unittest.TestCase):
 
     @parameterized.expand(itertools.product(test_names))
     def test_equivalence(self, test_name):
-        cur_dir = os.path.dirname(__file__)
-        base_dir = os.path.join(cur_dir, '..')
-        db_root = os.path.join(base_dir, 'third_party', 'prjxray-db', 'artix7')
-        bitread = os.path.join(base_dir, 'third_party', 'prjxray', 'build',
-                               'tools', 'bitread')
-        bit_file = os.path.join(cur_dir, 'equivalence_checking_data', test_name,
-                                '{}.bit'.format(test_name))
-        xdc_input = os.path.join(cur_dir, 'equivalence_checking_data', test_name,
-                                 '{}.xdc'.format(test_name))
+        xray = os.environ["XRAY_PATH"]
+        xray_db = os.environ["XRAY_DB_PATH"]
+        yosys = os.environ["YOSYS_PATH"]
+        db_root = os.path.join(xray_db, "artix7")
+        bitread = os.path.join(xray, "build", "tools", "bitread")
+        bit_file = os.path.join(cur_dir, "equivalence_checking_data", test_name, f"{test_name}.bit")
+        xdc_input = os.path.join(cur_dir, "equivalence_checking_data", test_name,
+                                 f"{test_name}.xdc")
 
-        unpack_tar(os.path.join(cur_dir, 'equivalence_checking_data', test_name, "{}.tar.gz".format(test_name)))
+        unpack_tar(
+            os.path.join(cur_dir, "equivalence_checking_data", test_name,
+                         "{}.tar.gz".format(test_name)))
 
-        temp_dir = tempfile.mkdtemp(
-            prefix="test_fasm2bels_equivalence_{}_".format(test_name),
-            dir='/tmp')
+        temp_dir = tempfile.mkdtemp(prefix="test_fasm2bels_equivalence_{}_".format(test_name),
+                                    dir="/tmp")
 
-        fasm_file = os.path.join(temp_dir, '{}.fasm'.format(test_name))
+        fasm_file = os.path.join(temp_dir, "{}.fasm".format(test_name))
 
-        iostandard = 'LVCMOS33'
-        drive = '12'
-        top = 'top'
-        part = 'xc7a35tcpg236-1'
+        iostandard = "LVCMOS33"
+        drive = "12"
+        top = "top"
+        part = "xc7a35tcpg236-1"
 
         golden_file_temp_dir = create_golden_file(test_name, part)
 
-        generated_top_v = os.path.join(temp_dir, 'top_bit.v')
-        generated_top_xdc = os.path.join(temp_dir, 'top_bit.xdc')
-        interchange_netlist = os.path.join(temp_dir, 'top_bit.netlist')
-        interchange_phys = os.path.join(temp_dir, 'top_bit.phys')
-        interchange_xdc = os.path.join(temp_dir, 'top_bit.inter.xdc')
+        generated_top_v = os.path.join(temp_dir, "top_bit.v")
+        generated_top_xdc = os.path.join(temp_dir, "top_bit.xdc")
+        interchange_netlist = os.path.join(temp_dir, "top_bit.netlist")
+        interchange_phys = os.path.join(temp_dir, "top_bit.phys")
+        interchange_xdc = os.path.join(temp_dir, "top_bit.inter.xdc")
 
         sys.argv = [
-            'fasm2bels',
-            '--db_root',
+            "fasm2bels",
+            "--db_root",
             db_root,
-            '--part',
+            "--part",
             part,
-            '--bitread',
+            "--bitread",
             bitread,
-            '--bit_file',
+            "--bit_file",
             bit_file,
-            '--fasm_file',
+            "--fasm_file",
             fasm_file,
-            '--top',
+            "--top",
             top,
-            '--iostandard',
+            "--iostandard",
             iostandard,
-            '--drive',
+            "--drive",
             drive,
-            '--connection_database',
+            "--connection_database",
             self.channels_file.name,
-            '--verilog_file',
+            "--verilog_file",
             generated_top_v,
-            '--xdc_file',
+            "--xdc_file",
             generated_top_xdc,
-            '--logical_netlist',
+            "--logical_netlist",
             interchange_netlist,
-            '--physical_netlist',
+            "--physical_netlist",
             interchange_phys,
-            '--interchange_xdc',
+            "--interchange_xdc",
             interchange_xdc,
-            '--interchange_capnp_schema_dir',
-            os.environ['INTERCHANGE_SCHEMA_PATH'],
-            '--input_xdc',
-            xdc_input
+            "--interchange_capnp_schema_dir",
+            os.environ["INTERCHANGE_SCHEMA_PATH"],
+            "--input_xdc",
+            xdc_input,
         ]
 
         main()
 
         tmp_top_v = os.path.join(temp_dir, generated_top_v)
-        tmp_top_xdc = os.path.join(temp_dir, generated_top_xdc)
 
         # Check if generated files exists
         self.assertTrue(os.path.exists(tmp_top_v))
@@ -141,21 +160,7 @@ class TestEquivalence(unittest.TestCase):
             Uses Yosys equivalence checking to compare generated netlist with a
             Vivado generated netlist.
             """
-
-            # Capture path of cells_sim.v from yosys
-            cmd = ["yosys-config", "--datdir"]
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                universal_newlines=True,    
-            )
-            for line in proc.stdout:
-                yosys_config_output = line
-            proc.communicate()
-            if proc.returncode:
-                return False
-            yosys_share_path = yosys_config_output.strip()
+            cells_sim = os.path.join(yosys, "share", "xilinx", "cells_sim.v")
 
             log_path = os.path.join(temp_dir, LOG_FILE_NAME)
 
@@ -163,21 +168,21 @@ class TestEquivalence(unittest.TestCase):
             script_file_path = os.path.join(temp_dir, SCRIPT_FILE_NAME)
 
             with open(script_file_path, "w") as fp:
-                fp.write("read_verilog " + yosys_share_path + "/xilinx/cells_sim.v" + "\n")
+                fp.write("read_verilog " + cells_sim + "\n")
                 fp.write("read_verilog " + file_a + "\n")
                 fp.write("prep -flatten\n")
                 fp.write("hierarchy -auto-top\n")
                 fp.write("rename -top gold\n")
                 fp.write("splitnets -ports;;\n")
                 fp.write("design -stash gold\n")
-                fp.write("read_verilog " + yosys_share_path + "/xilinx/cells_sim.v" + "\n")
+                fp.write("read_verilog " + cells_sim + "\n")
                 fp.write("read_verilog " + file_b + "\n")
                 fp.write("prep -flatten\n")
                 fp.write("hierarchy -auto-top\n")
                 fp.write("rename -top gate\n")
                 fp.write("splitnets -ports;;\n")
                 fp.write("design -stash gate\n")
-                fp.write("read_verilog " + yosys_share_path + "/xilinx/cells_sim.v" + "\n")
+                fp.write("read_verilog " + cells_sim + "\n")
                 fp.write("design -copy-from gold -as gold gold\n")
                 fp.write("design -copy-from gate -as gate gate\n")
                 fp.write("equiv_make gold gate equiv\n")
@@ -188,26 +193,28 @@ class TestEquivalence(unittest.TestCase):
 
             # Run Yosys
             with open(log_path, "w") as fp:
-                cmd = ["yosys", script_file_path]
+                cmd = [os.path.join(yosys, "yosys"), script_file_path]
                 proc = subprocess.Popen(
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    universal_newlines=True,    
+                    universal_newlines=True,
                 )
                 for line in proc.stdout:
                     fp.write(line)
                     fp.flush()
                 proc.communicate()
                 if proc.returncode:
+                    print(f"Yosys comparison failed. See {log_path} for details.", file=sys.stderr)
                     return False
-                
+
             return True
 
-        self.assertTrue(compare(os.path.join(
-            golden_file_temp_dir.name, 'top_bit.golden.v'), tmp_top_v))
+        golden = os.path.join(golden_file_temp_dir.name, "top_bit.golden.v")
+        self.assertTrue(compare(golden, tmp_top_v), f"{golden} and {tmp_top_v} differ")
 
         golden_file_temp_dir.cleanup()
+        shutil.rmtree(temp_dir)
 
 
 if __name__ == "__main__":

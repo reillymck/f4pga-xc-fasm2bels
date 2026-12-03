@@ -17,13 +17,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-from collections import namedtuple
-from .lib.parse_route import find_net_sources
 import re
+from collections import namedtuple
+
+from .lib.parse_route import find_net_sources
+
 """ Utilities for match VPR route names with xc7 site pin sources. """
 
 
-class Net(namedtuple('Net', 'name wire_pkey tile site_pin')):
+class Net(namedtuple("Net", "name wire_pkey tile site_pin")):
     """
     Args:
         name (str): VPR net name
@@ -33,16 +35,16 @@ class Net(namedtuple('Net', 'name wire_pkey tile site_pin')):
         site_pin (str): Name of site pin this wire belongs. This is redundant
             information wire_pkey uniquely indentifies the site pin.
     """
+
     pass
 
 
 # CLBLL_L.CLBLL_LL_A1[0] -> (CLBLL_L, CLBLL_LL_A1)
-PIN_NAME_TO_PARTS = re.compile(r'^([^\.]+)\.([^\]]+)\[0\]$')
+PIN_NAME_TO_PARTS = re.compile(r"^([^\.]+)\.([^\]]+)\[0\]$")
 
 
 def create_net_list(conn, graph, route_file, vpr_grid_map):
-    """ From connection database, rrgraph and VPR route file, yields net_map.Net.
-    """
+    """From connection database, rrgraph and VPR route file, yields net_map.Net."""
     c = conn.cursor()
 
     for net, node in find_net_sources(route_file):
@@ -50,7 +52,7 @@ def create_net_list(conn, graph, route_file, vpr_grid_map):
         pin_name = graph.pin_ptc_to_name_map[(gridloc.block_type_id, node.ptc)]
 
         # Do not add synthetic nets to map.
-        if pin_name.startswith('SYN-'):
+        if pin_name.startswith("SYN-"):
             continue
 
         m = PIN_NAME_TO_PARTS.match(pin_name)
@@ -74,7 +76,9 @@ FROM wire_in_tile
 INNER JOIN tiles
 ON tiles.tile_type_pkey = wire_in_tile.phy_tile_type_pkey
 WHERE
-    name = ?;""", (can_x, can_y, pin))
+    name = ?;""",
+                (can_x, can_y, pin),
+            )
 
             results = c.fetchall()
 
@@ -90,7 +94,8 @@ WHERE
 
         c.execute(
             "SELECT pkey FROM wire WHERE wire_in_tile_pkey = ? AND phy_tile_pkey = ?",
-            (wire_in_tile_pkey, phy_tile_pkey))
+            (wire_in_tile_pkey, phy_tile_pkey),
+        )
         wire_pkey = c.fetchone()[0]
 
         yield Net(name=net, wire_pkey=wire_pkey, tile=tile_name, site_pin=pin)

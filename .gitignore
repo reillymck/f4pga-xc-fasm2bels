@@ -8,3 +8,11 @@ dist
 env
 **/*.bit
 **/*.eblif
+clockInfo.txt
+**/.Xil/*
+*.log
+*.sh
+*_db
+*.pstats
+third_party/interchange/
+.env.local
